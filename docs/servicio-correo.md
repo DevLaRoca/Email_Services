@@ -1,7 +1,8 @@
 # `csd-mail` — servicio de correo
 
-Estado: **propuesto**. Cumple el [estándar de servicio](estandar-servicio.md). Decisión de diseño:
-[ADR 0002](adr/0002-correo-asincrono-outbox.md).
+Estado: **propuesto**. Cumple el [estándar de servicio](estandar-servicio.md). Decisiones de diseño:
+[ADR 0002](adr/0002-correo-asincrono-outbox.md), [ADR 0005](adr/0005-decisiones-implementacion-correo.md).
+Uso actual y transición: [análisis de consumidores](analisis-consumidores-correo.md).
 
 ---
 
@@ -23,10 +24,19 @@ Estado: **propuesto**. Cumple el [estándar de servicio](estandar-servicio.md). 
 
 ## 2. Consumidores
 
-| Aplicación | Uso | Desde |
-|---|---|---|
-| `csd-scheduler` / Tareas Programadas | reportes y resúmenes programados | primera migración |
-| _agregar al conectar cada módulo_ | | |
+Consumidores previstos (hoy envían por SMTP directo; ver [análisis](analisis-consumidores-correo.md)).
+"Desde" se completa al conectar cada uno.
+
+| Aplicación | Uso | Vía de migración | Desde |
+|---|---|---|---|
+| Tareas_Programadas (`csd-scheduler`) | reportes masivos con PDF, resúmenes HTML, avisos de errores | NuGet ConfigServices + idempotencia; quitar `TestMode` propio | — |
+| DataInsight (`CSDPortal`) | notificaciones de cuenta; **administra plantillas** | NuGet ConfigServices; pantallas contra `/v1/admin/*` | — |
+| PortalClientes (CustomerPortalAPI) | bienvenida, bloqueos, recuperación de contraseña | adaptador de `IEmailService` con `Mail.Client` | — |
+| Modulo_Reportes | CRM (reclamos, incidentes, leads con ZIP de evidencias), tickets | NuGet ConfigServices | — |
+| CSD_Purchasing | autorizaciones de compra | NuGet ConfigServices | — |
+| Modulo_IT | tickets | NuGet ConfigServices | — |
+| CSD_Crm | notificaciones CRM | NuGet ConfigServices | — |
+| Modulo_Administracion | verificación de datos de empleados | NuGet ConfigServices | — |
 
 ## 3. API v1
 
@@ -49,11 +59,27 @@ Header obligatorio: `Idempotency-Key: <texto único por correo lógico>`.
     { "fileName": "nota.txt", "contentType": "text/plain", "contentBase64": "SG9sYQ==" }
   ],
   "priority": "normal",
+  "layout": "corporativo",
+  "signature": "Departamento de Sistemas",
+  "sensitive": false,
   "metadata": { "taskCode": "57", "customer": "C00123" }
 }
 ```
 
-- `body` o `template` (uno de los dos). Plantilla: `{ "key": "estado-cuenta", "data": { … } }`.
+- `body`, `template` o **ambos**. Plantilla: `{ "key": "estado-cuenta", "data": { … } }` o
+  `{ "legacyId": 12 }` (el `TemplateId` de `dbo.TemplateMail`). La plantilla aporta destinatarios
+  por defecto (se **suman** a los del pedido, sin repetir una dirección entre To/CC/BCC) y asunto
+  (si lo tiene, reemplaza al del pedido, como hoy). Su cuerpo usa marcadores `{{CLAVE}}`; si viene
+  `body`, se usa `body`.
+- `layout`: `corporativo` (encabezado institucional, firma y pie "no responda") o `ninguno`.
+  `signature` por defecto "Departamento de Sistemas".
+- `sensitive: true` para correos con datos confidenciales (p. ej. contraseñas): el cuerpo no se
+  loguea, no se devuelve en `GET` y se borra al quedar `Sent`.
+- Adjuntos inline: `{ "fileName": "logo.png", "contentBase64": "…", "inline": true, "contentId": "logo" }`
+  y en el HTML `<img src="cid:logo">`.
+- Alternativa a JSON + base64: `multipart/form-data` con una parte `email` (el JSON de arriba sin
+  `contentBase64`) y una parte de archivo por adjunto (recomendado para ZIP o PDF grandes).
+- Remitente: el `FromAddress` / `FromName` configurado para la aplicación (API key).
 - `attachments[].renderId` toma el archivo directo de `csd-reports`, sin pasar los bytes por el
   consumidor.
 - `metadata` es libre y se puede buscar después (sirve para responder "¿le llegó al cliente X?").
@@ -64,8 +90,8 @@ Respuestas:
 |---|---|---|
 | `202 Accepted` | encolado | `{ "id": "…", "status": "Queued" }` |
 | `200 OK` | misma `Idempotency-Key` ya recibida | el correo existente, sin duplicar |
-| `400` | validación (`EMAIL_NO_RECIPIENTS`, `EMAIL_ATTACHMENT_TOO_LARGE`, …) | problem+json |
-| `401/403` | key inválida | problem+json |
+| `400` | validación (`EMAIL_NO_RECIPIENTS`, `EMAIL_ATTACHMENT_TOO_LARGE`, `TEMPLATE_NOT_FOUND`, `TEMPLATE_DATA_MISSING`, …) | problem+json |
+| `401/403` | key inválida / sin permiso | problem+json |
 | `503` | cola o BD no disponibles | problem+json — el cliente reintenta |
 
 Las direcciones con formato inválido **no** rechazan el pedido entero: se descartan, se informan
@@ -102,6 +128,18 @@ equivalente al `MailErrorType` actual de la librería.
 | `POST /v1/emails/{id}/retry` | reintentar a mano un `Failed` |
 | `POST /v1/emails/{id}/cancel` | cancelar uno todavía `Queued` |
 | `GET /health/live`, `GET /health/ready` | salud (BD + conexión SMTP + antigüedad de cola) |
+| `GET /metrics` | métricas para Prometheus |
+
+### Administración (permiso `admin`, lo usa DataInsight)
+
+| Endpoint | Para |
+|---|---|
+| `GET /v1/admin/templates`, `GET /v1/admin/templates/{key}` | listar / ver plantillas |
+| `POST /v1/admin/templates`, `PUT /v1/admin/templates/{key}` | crear / modificar |
+| `DELETE /v1/admin/templates/{key}` | desactivar (borrado lógico) |
+| `GET /v1/admin/smtp/status` | host, puerto, cuenta y salud del SMTP — **nunca la contraseña** |
+
+La cuenta SMTP no se modifica por API: se configura en el servidor (§7).
 
 ## 4. Idempotencia
 
@@ -110,15 +148,19 @@ equivalente al `MailErrorType` actual de la librería.
 reintenta o se ejecuta dos veces, el cliente C00123 recibe **un** correo esa semana. Esto resuelve
 el problema de duplicados documentado en `EVALUACION_ARQUITECTURA.md` §1.3.
 
-## 5. Modelo de datos (base propia `CSD_Mail` o esquema `mail`)
+## 5. Modelo de datos (base propia `CSD_Mail`, esquema `mail`)
 
 | Tabla | Contenido |
 |---|---|
-| `EmailMessage` | id, sourceApp, idempotencyKey (único con sourceApp), subject, body, status, priority, createdAt, nextAttemptAt, attempts, sentAt, correlationId, metadata (JSON) |
+| `EmailMessage` | id, sourceApp, idempotencyKey (único con sourceApp), templateId, subject, body, layout, signature, sensitive, status, priority, createdAt, nextAttemptAt, attempts, sentAt, correlationId, metadata (JSON) |
 | `EmailRecipient` | messageId, address, kind (to/cc/bcc), status (Pending/Sent/Invalid/Rejected), smtpStatus |
-| `EmailAttachment` | messageId, fileName, contentType, size, storage (ruta o `renderId`) |
+| `EmailAttachment` | messageId, fileName, contentType, size, inline, contentId, storage (ruta en disco o `renderId`) |
 | `EmailAttempt` | messageId, startedAt, elapsedMs, result, errorCode, errorMessage |
-| `ApiClient` | sourceApp, keyHash, activo, límites |
+| `EmailTemplate` | id, key (único), legacyTemplateId, description, subject, html, defaultTo, defaultCc, defaultBcc, active, updatedAt, updatedBy |
+| `ApiClient` | sourceApp, keyHash, permisos (`send` / `admin`), fromAddress, fromName, activo, límites |
+
+Los archivos adjuntos subidos se guardan en disco (`Attachments:Path`) mediante `IAttachmentStore`;
+la tabla solo guarda la referencia. `EmailTemplate` se puebla migrando `DataInsight.dbo.TemplateMail`.
 
 Retención: cuerpo y adjuntos 30 días; metadatos y estados 1 año.
 
@@ -141,7 +183,8 @@ Retención: cuerpo y adjuntos 30 días; metadatos y estados 1 año.
 | `Smtp:TimeoutMs` | 30000 | igual al actual `MailConfig.DefaultTimeoutMs` |
 | `Sending:MaxPerMinute` | 120 | |
 | `Sending:BatchSize` | 20 | |
-| `Limits:MaxAttachmentMB` | 15 | total por correo |
+| `Limits:MaxAttachmentMB` | 15 | total por correo (revisar con el tamaño real de los ZIP de evidencias de CRM) |
+| `Attachments:Path` | `D:\csd-mail\attachments` | carpeta por entorno; la cuenta del servicio necesita escritura |
 | `TestMode:RedirectTo` | `qa@…` | **vacío en Producción** — reemplaza `Test:RedirectEmailTo` del `App.config` de Tareas |
 | `TestMode:MaxRecipients` | 3 | |
 
@@ -151,7 +194,8 @@ cliente real.
 
 ## 8. Observabilidad
 
-Métricas:
+Métricas en `GET /metrics` (formato Prometheus, `System.Diagnostics.Metrics` + exporter
+OpenTelemetry). Prometheus las raspa; Grafana las grafica.
 
 | Métrica | Etiquetas |
 |---|---|
@@ -209,7 +253,9 @@ Servidor SMTP lento o saturado. Bajar `Sending:MaxPerMinute`; revisar `mail_send
 
 ## 11. Deuda conocida
 
-_(vacío)_
+| Fecha | Deuda | Motivo | Salida |
+|---|---|---|---|
+| 2026-12-11 | `OpenTelemetry.Exporter.Prometheus.AspNetCore` en versión prerelease (`1.21.0-beta.1`) | No existe versión estable | Cambiar a la estable cuando salga (ADR 0005) |
 
 ## 12. Historial de cambios
 
