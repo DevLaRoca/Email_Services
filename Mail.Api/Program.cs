@@ -1,6 +1,11 @@
+using Mail.Api.Data;
+using Microsoft.EntityFrameworkCore;
+
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddControllers();
+
+builder.Services.AddDbContext<MailDbContext>(o => o.UseSqlServer(builder.Configuration.GetConnectionString("Mail"), sql => sql.MigrationsHistoryTable("__EFMigrationsHistory", "mail")));
 
 var app = builder.Build();
 

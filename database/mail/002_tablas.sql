@@ -1,7 +1,9 @@
 /*
-    CSD_Mail — 002: tablas del esquema mail
+    mail — 002: tablas del esquema mail
     Servicio: csd-mail · Modelo: docs/servicio-correo.md §5 · ES-1
-    Idempotente: crea solo lo que no existe. Requiere 001_crear_base.sql.
+    Base: DataInsight de cada entorno (pruebas: Test_DataInsight). Ejecutar CONECTADO a esa base.
+    Idempotente: crea solo lo que no existe. Requiere 001_crear_esquema.sql.
+    Con sqlcmd usar -I (QUOTED_IDENTIFIER ON): el índice filtrado de EmailTemplate lo requiere.
 
     Fechas en UTC (datetime2 + SYSUTCDATETIME()).
     Prioridad: 0 = high, 1 = normal, 2 = low (el worker ordena ascendente).
@@ -9,9 +11,6 @@
     ⚠️ ES-1: el modelo de EF Core (MailDbContext) debe coincidir con este script. La migración
     inicial se registra como baseline (ya aplicada) en lugar de volver a crear las tablas.
 */
-USE [CSD_Mail];
-GO
-
 /* ---------------------------------------------------------------------------------------------
    ApiClient — una fila por API key. Una aplicación (SourceApp) puede tener dos keys activas
    durante una rotación. Solo se guarda el hash SHA-256 de la key.
@@ -125,6 +124,13 @@ BEGIN
     CREATE INDEX [IX_EmailMessage_SourceApp_CreatedAt]
         ON [mail].[EmailMessage] ([SourceApp], [CreatedAt]) INCLUDE ([Status]);
 END
+GO
+
+-- Índices de las FK (EF Core los crea por convención; aquí se declaran para que el esquema coincida).
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'IX_EmailMessage_ApiClientId' AND object_id = OBJECT_ID(N'mail.EmailMessage'))
+    CREATE INDEX [IX_EmailMessage_ApiClientId] ON [mail].[EmailMessage] ([ApiClientId]);
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'IX_EmailMessage_TemplateId' AND object_id = OBJECT_ID(N'mail.EmailMessage'))
+    CREATE INDEX [IX_EmailMessage_TemplateId] ON [mail].[EmailMessage] ([TemplateId]);
 GO
 
 /* ---------------------------------------------------------------------------------------------

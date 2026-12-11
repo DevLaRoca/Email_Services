@@ -148,7 +148,7 @@ La cuenta SMTP no se modifica por API: se configura en el servidor (§7).
 reintenta o se ejecuta dos veces, el cliente C00123 recibe **un** correo esa semana. Esto resuelve
 el problema de duplicados documentado en `EVALUACION_ARQUITECTURA.md` §1.3.
 
-## 5. Modelo de datos (base propia `CSD_Mail`, esquema `mail`)
+## 5. Modelo de datos (esquema `mail` en la base DataInsight; pruebas: `Test_DataInsight`)
 
 | Tabla | Contenido |
 |---|---|
@@ -160,7 +160,8 @@ el problema de duplicados documentado en `EVALUACION_ARQUITECTURA.md` §1.3.
 | `ApiClient` | sourceApp, keyHash, permisos (`send` / `admin`), fromAddress, fromName, activo, límites |
 
 Los archivos adjuntos subidos se guardan en disco (`Attachments:Path`) mediante `IAttachmentStore`;
-la tabla solo guarda la referencia. `EmailTemplate` se puebla migrando `DataInsight.dbo.TemplateMail`.
+la tabla solo guarda la referencia. `EmailTemplate` se puebla migrando `dbo.TemplateMail` (misma base).
+El usuario del servicio solo tiene permisos sobre el esquema `mail`. Scripts: `database/mail/`.
 
 Retención: cuerpo y adjuntos 30 días; metadatos y estados 1 año.
 
@@ -256,6 +257,7 @@ Servidor SMTP lento o saturado. Bajar `Sending:MaxPerMinute`; revisar `mail_send
 | Fecha | Deuda | Motivo | Salida |
 |---|---|---|---|
 | 2026-12-11 | `OpenTelemetry.Exporter.Prometheus.AspNetCore` en versión prerelease (`1.21.0-beta.1`) | No existe versión estable | Cambiar a la estable cuando salga (ADR 0005) |
+| 2026-12-11 | Datos en el esquema `mail` de la base DataInsight, no en base propia (desviación de ADR 0001) | El equipo no quiere administrar otra base | Mover a base propia si la carga o la disponibilidad de DataInsight afectan al correo (ADR 0005) |
 
 ## 12. Historial de cambios
 

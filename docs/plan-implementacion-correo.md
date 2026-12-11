@@ -49,8 +49,9 @@ Ambiente de desarrollo disponible: LocalDB, `sqlcmd`, Docker.
    - cola: (`Status`, `Priority`, `NextAttemptAt`);
    - búsqueda: `CreatedAt`.
 3. `Metadata` como JSON (`nvarchar(max)`), consultable con `JSON_VALUE`.
-4. Las tablas se crean con los scripts versionados de `database/CSD_Mail/` (001 base, 002 tablas,
-   003 usuario del servicio). El modelo EF debe coincidir con `002_tablas.sql`; la migración
+4. Las tablas se crean con los scripts versionados de `database/mail/` (001 esquema, 002 tablas,
+   003 permisos del servicio), ejecutados conectado a la base DataInsight de cada entorno (pruebas:
+   `Test_DataInsight`). El modelo EF debe coincidir con `002_tablas.sql`; la migración
    inicial se registra como **baseline** (ya aplicada). Cambios posteriores: migración EF + script
    exportado en la misma carpeta, compatibles hacia atrás (estándar §10).
 5. `EmailTemplate`: `Key` (único), `LegacyTemplateId` (el `TemplateId` de `dbo.TemplateMail`),
@@ -173,7 +174,7 @@ DataInsight (`CSDPortal`) sigue siendo la pantalla de administración, pero cont
 
 ## Fase 11 — Migración de plantillas ⬜
 
-1. Script versionado que copia `DataInsight.dbo.TemplateMail` → `CSD_Mail.mail.EmailTemplate`:
+1. Script versionado que copia `dbo.TemplateMail` → `mail.EmailTemplate` (misma base DataInsight):
    `Key` generado desde `Description` (slug único), `LegacyTemplateId = TemplateId`, destinatarios y
    asunto tal cual (A#12).
 2. Reporte de la migración (filas copiadas, claves generadas) para revisar con los dueños de cada
@@ -205,5 +206,5 @@ Ruta del [análisis §7](analisis-consumidores-correo.md#7-ruta-de-transición-r
 |---|---|---|
 | 1 | Exporter de métricas | `/metrics` con exporter Prometheus beta (versión fija) → Prometheus + Grafana |
 | 2 | Formato de plantillas | Tabla nueva `mail.EmailTemplate` con `{{CLAVE}}`, migrada desde `dbo.TemplateMail`; administrada desde DataInsight vía API |
-| 3 | Ubicación de datos | Base propia `CSD_Mail`, esquema `mail` |
+| 3 | Ubicación de datos | Esquema `mail` dentro de la base DataInsight de cada entorno (pruebas: `Test_DataInsight`) |
 | 4 | Almacenamiento de adjuntos subidos | Disco, detrás de `IAttachmentStore` (`Attachments:Path`); futuro: microservicio de archivos |

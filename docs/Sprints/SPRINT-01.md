@@ -8,7 +8,7 @@
 ## Backlog
 
 - [x] ES-10 — Resolver decisiones pendientes (métricas, plantillas, datos, adjuntos) — ✅ Decisiones cerradas en ADR 0005 (Prometheus+Grafana, EmailTemplate migrada con {{CLAVE}}, base CSD_Mail, adjuntos en disco vía IAttachmentStore); análisis de consumidores y plan/contrato actualizados
-- [ ] ES-1 — Fase 1 — Modelo de datos (EF Core, esquema mail)
+- [x] ES-1 — Fase 1 — Modelo de datos (EF Core, esquema mail) — ✅ Modelo EF Core en esquema mail (6 entidades, InitialCreate + baseline 004); aplicado en Test_DataInsight
 - [ ] ES-2 — Fase 2 — Base de la API (logging, correlación, API key, errores, OpenAPI)
 - [ ] ES-3 — Fase 3 — Encolado (endpoints /v1/emails)
 - [ ] ES-4 — Fase 4 — Worker y envío SMTP (cola, reintentos, modo prueba)
@@ -44,7 +44,7 @@ Fuente: `docs/plan-implementacion-correo.md` — "Decisiones pendientes (antes d
 
 Fuente: `docs/plan-implementacion-correo.md` — Fase 1. Ref: `docs/servicio-correo.md` §5, `docs/analisis-consumidores-correo.md` §6.
 
-Base: **`CSD_Mail`**, esquema `mail` (decisión ES-10).
+Base: esquema `mail` en la base DataInsight (pruebas: **`Test_DataInsight`**) — ADR 0005 revisado 2026-12-11.
 
 **Alcance**
 1. Entidades `EmailMessage`, `EmailRecipient`, `EmailAttachment`, `EmailAttempt`, `ApiClient`, `EmailTemplate`.
@@ -247,3 +247,4 @@ Fuente: `docs/plan-implementacion-correo.md` — Fase 9.
 <!-- Espacio para anotaciones durante el sprint -->
 - 2026-12-11: Sprint abierto con todo el backlog ("de momento todo"). Goal enfocado en ES-10, ES-1 y ES-2; el resto (ES-3…ES-9, 25 de 33 pts) probablemente pase al Sprint 02.
 - 2026-12-11: Análisis de consumidores (`docs/analisis-consumidores-correo.md`) → ES-1…ES-7 ampliados (Jira y este archivo); re-estimados ES-1 4, ES-3 5, ES-5 4, ES-7 4 → total 37 pts. Nuevos en backlog, **fuera de este sprint**: ES-11 (Fase 10, admin DataInsight), ES-12 (Fase 11, migración de plantillas), ES-13 (Fase 12, migración de consumidores).
+- 2026-12-11: ADR 0005 decisión 3 revisada: **sin base nueva**; esquema `mail` dentro de DataInsight (pruebas `Test_DataInsight`). Scripts movidos a `database/mail/` (sin `CREATE DATABASE` ni `USE`).
