@@ -1,0 +1,12 @@
+#!/usr/bin/env sh
+# Pre-commit del plugin flow (lo instala /flow:init cuando git.precommitHook = true).
+# Busca la versión instalada más reciente del plugin y corre su chequeo de secretos/archivos prohibidos.
+# Saltar en un caso puntual: git commit --no-verify
+ROOT="${HOME:-$USERPROFILE}/.claude/plugins/cache"
+SCRIPT="$(ls -d "$ROOT"/*/flow/*/scripts/precommit_check.py 2>/dev/null | sort -V | tail -n 1)"
+if [ -z "$SCRIPT" ]; then
+  echo "pre-commit: plugin flow no instalado; chequeo omitido (claude plugin install flow@scrum-flow)" >&2
+  exit 0
+fi
+if command -v python3 >/dev/null 2>&1; then exec python3 "$SCRIPT"; fi
+exec python "$SCRIPT"
