@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <RootNamespace>Mail.Api</RootNamespace>
+    <UserSecretsId>mail-api</UserSecretsId>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Mail.Test" />
+  </ItemGroup>
+</Project>

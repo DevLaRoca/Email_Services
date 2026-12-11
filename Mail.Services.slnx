@@ -1,0 +1,10 @@
+<Solution>
+  <Folder Name="/Elementos de la solución/">
+    <File Path="Directory.Build.props" />
+    <File Path="Directory.Packages.props" />
+    <File Path="global.json" />
+    <File Path="nuget.config" />
+  </Folder>
+  <Project Path="Mail.Api/Mail.Api.csproj" />
+  <Project Path="Mail.Test/Mail.Test.csproj" />
+</Solution>
