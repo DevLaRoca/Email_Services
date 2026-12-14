@@ -120,6 +120,20 @@ Estados: `Queued → Sending → Sent | PartiallySent | Failed | Cancelled`. Un 
 `lastError.code` (`SMTP_TIMEOUT`, `SMTP_AUTH`, `SMTP_REJECTED`, `ATTACHMENT_UNAVAILABLE`, …),
 equivalente al `MailErrorType` actual de la librería.
 
+### Errores genéricos (problem+json)
+
+Toda respuesta de error es `application/problem+json` con `code` y `correlationId`.
+
+| `code` | HTTP | Cuándo |
+|---|---|---|
+| `AUTH_INVALID_KEY` | 401 | `X-Api-Key` ausente, inexistente, inactiva o vencida (misma respuesta en todos los casos) |
+| `AUTH_FORBIDDEN` | 403 | key válida sin el permiso necesario |
+| `NOT_FOUND` | 404 | ruta o recurso inexistente |
+| `VALIDATION_FAILED` | 400 | validación genérica de model binding |
+| `INTERNAL_ERROR` | 500 | error no controlado (sin detalles internos en el cuerpo) |
+
+El contrato interactivo se ve en `/scalar` (solo en Development).
+
 ### Otros
 
 | Endpoint | Para |
@@ -127,6 +141,7 @@ equivalente al `MailErrorType` actual de la librería.
 | `GET /v1/emails?sourceApp=&status=&from=&to=&metadata.taskCode=` | buscar (paginado) |
 | `POST /v1/emails/{id}/retry` | reintentar a mano un `Failed` |
 | `POST /v1/emails/{id}/cancel` | cancelar uno todavía `Queued` |
+| `GET /v1/whoami` | devuelve la `SourceApp` y permisos de la key (permiso `send`); sirve para probar una key |
 | `GET /health/live`, `GET /health/ready` | salud (BD + conexión SMTP + antigüedad de cola) |
 | `GET /metrics` | métricas para Prometheus |
 
@@ -188,6 +203,33 @@ Retención: cuerpo y adjuntos 30 días; metadatos y estados 1 año.
 | `Attachments:Path` | `D:\csd-mail\attachments` | carpeta por entorno; la cuenta del servicio necesita escritura |
 | `TestMode:RedirectTo` | `qa@…` | **vacío en Producción** — reemplaza `Test:RedirectEmailTo` del `App.config` de Tareas |
 | `TestMode:MaxRecipients` | 3 | |
+| `Seq:ServerUrl`, `Seq:ApiKey` | `http://seq:5341` | vacío = sin Seq |
+| `Logging:File:Path`, `Logging:File:RetainedDays` | `logs/csd-mail-.log`, 30 | vacío = sin archivo; ruta relativa a la carpeta de la aplicación |
+| `Scalar:ApiKey` | | solo Development, en user-secrets (`dotnet user-secrets set Scalar:ApiKey "<key>" --project Mail.Api`); nunca en `appsettings*.json` |
+
+### Alta de una API key
+
+La key es un texto ASCII aleatorio, por ejemplo 32 bytes en base64url, generado con PowerShell:
+`[Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(32)).TrimEnd('=').Replace('+','-').Replace('/','_')`
+
+Se entrega una sola vez y en la base se guarda solo el hash:
+
+```sql
+INSERT INTO mail.ApiClient (SourceApp, Description, KeyHash, CanSend, CanAdmin)
+VALUES (N'tareas-programadas', N'Jobs de Hangfire', HASHBYTES('SHA2_256', '<key>'), 1, 0);
+```
+
+Key de prueba para desarrollo (`Test_DataInsight`; no se crea en Producción):
+
+```sql
+INSERT INTO mail.ApiClient (SourceApp, Description, KeyHash, CanSend, CanAdmin)
+VALUES (N'dev-local', N'Pruebas locales con Scalar', HASHBYTES('SHA2_256', '<key>'), 1, 1);
+```
+
+La misma key se guarda en user-secrets como `Scalar:ApiKey`. El literal va **sin `N`** (`varchar`): así
+`HASHBYTES` hashea los mismos bytes que el UTF-8 de C#; con `N'…'` hashearía UTF-16 y la key no
+coincidiría. Rotación: dos filas con la misma `SourceApp` y distinto `KeyHash`. Una key desactivada
+deja de funcionar en hasta 60 s (caché; nunca después de su `ExpiresAt`).
 
 Cuando el modo prueba está activo, el correo guarda los destinatarios originales y el estado lo
 indica (`testMode.active = true`), para que nunca haya dudas de si un correo "enviado" llegó al
@@ -257,6 +299,7 @@ Servidor SMTP lento o saturado. Bajar `Sending:MaxPerMinute`; revisar `mail_send
 | Fecha | Deuda | Motivo | Salida |
 |---|---|---|---|
 | 2026-12-11 | `OpenTelemetry.Exporter.Prometheus.AspNetCore` en versión prerelease (`1.21.0-beta.1`) | No existe versión estable | Cambiar a la estable cuando salga (ADR 0005) |
+| 2026-12-14 | El contrato se publica en `/scalar` (Scalar), el estándar dice `/swagger` | .NET 10 trae OpenAPI nativo; Scalar es la interfaz elegida | Desviación menor; actualizar el estándar o aceptarla |
 | 2026-12-11 | Datos en el esquema `mail` de la base DataInsight, no en base propia (desviación de ADR 0001) | El equipo no quiere administrar otra base | Mover a base propia si la carga o la disponibilidad de DataInsight afectan al correo (ADR 0005) |
 
 ## 12. Historial de cambios

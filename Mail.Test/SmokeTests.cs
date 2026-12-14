@@ -1,10 +1,9 @@
 using System.Net;
-using Microsoft.AspNetCore.Mvc.Testing;
 
 namespace Mail.Test;
 
-public class SmokeTests(WebApplicationFactory<Program> factory)
-    : IClassFixture<WebApplicationFactory<Program>>
+public class SmokeTests(TestApiFactory factory)
+    : IClassFixture<TestApiFactory>
 {
     [Fact]
     public async Task HealthLive_Returns200()

@@ -24,4 +24,10 @@
   0003 Crystal aislado en net48 · 0004 Scheduler Hangfire — todas en `docs/adr/`, estado Propuesto.
 
 ## Dónde va cada cosa
-_Pendiente: definir al crear las primeras capas (dominio, outbox, worker SMTP)._
+En `Mail.Api/`:
+- `Domain/` entidades.
+- `Data/` EF (`MailDbContext`, configuraciones, migraciones) y stores (`ApiClientStore`).
+- `Http/` middleware (correlación, SourceApp) y errores (problem+json, `ErrorCodes`).
+- `Security/` autenticación por API key y políticas `send` / `admin`.
+- `Logging/` configuración de Serilog.
+- `Controllers/` endpoints `/v1`.
