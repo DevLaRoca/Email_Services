@@ -80,7 +80,7 @@ Header obligatorio: `Idempotency-Key: <texto único por correo lógico>`.
 - Alternativa a JSON + base64: `multipart/form-data` con una parte `email` (el JSON de arriba sin
   `contentBase64`) y una parte de archivo por adjunto (recomendado para ZIP o PDF grandes).
 - Remitente: el `FromAddress` / `FromName` configurado para la aplicación (API key).
-- `attachments[].renderId` toma el archivo directo de `csd-reports`, sin pasar los bytes por el
+- `attachments[].renderId` (1–100 caracteres `[A-Za-z0-9_-]`) toma el archivo directo de `csd-reports`, sin pasar los bytes por el
   consumidor.
 - `metadata` es libre y se puede buscar después (sirve para responder "¿le llegó al cliente X?").
 
@@ -131,14 +131,41 @@ Toda respuesta de error es `application/problem+json` con `code` y `correlationI
 | `NOT_FOUND` | 404 | ruta o recurso inexistente |
 | `VALIDATION_FAILED` | 400 | validación genérica de model binding |
 | `INTERNAL_ERROR` | 500 | error no controlado (sin detalles internos en el cuerpo) |
+| `RATE_LIMITED` | 429 | demasiadas solicitudes desde la misma IP (header `Retry-After: 60`) |
+| `EMAIL_INVALID_STATE` | 409 | `retry` de un correo que no está `Failed` o `cancel` de uno que no está `Queued` (extensión `status`) |
+| `IDEMPOTENCY_KEY_REQUIRED` | 400 | falta el header `Idempotency-Key` |
+| `EMAIL_NO_RECIPIENTS` | 400 | ni el pedido ni la plantilla traen destinatarios |
+| `EMAIL_NO_VALID_RECIPIENTS` | 400 | ningún destinatario es válido (extensión `invalidAddresses`) |
+| `EMAIL_SUBJECT_REQUIRED` | 400 | sin asunto (ni del pedido ni de la plantilla) |
+| `EMAIL_BODY_REQUIRED` | 400 | sin `body.html` ni plantilla con HTML |
+| `EMAIL_ATTACHMENT_INVALID` | 400 | adjunto con cero o dos fuentes, base64 inválido, nombre vacío/largo o `inline` sin `contentId` |
+| `EMAIL_ATTACHMENT_TOO_LARGE` | 400 | los adjuntos superan `Limits:MaxAttachmentMB` |
+| `TEMPLATE_NOT_FOUND` | 400 | plantilla inexistente o inactiva |
+| `TEMPLATE_DATA_MISSING` | 400 | faltan datos `{{CLAVE}}` (extensión `missingKeys`) |
 
 El contrato interactivo se ve en `/scalar` (solo en Development).
+
+### Encolado multipart y visibilidad
+
+- `POST /v1/emails` también acepta `multipart/form-data`: la parte `email` lleva el JSON (sin `contentBase64`) y cada adjunto es una parte de archivo cuyo nombre coincide con `fileName`; un archivo no listado se agrega con su nombre y tipo.
+- Una key sin `admin` solo ve los correos de su `SourceApp`; un `id` ajeno responde `404`. Con `admin` se ven todos.
+- Exceder el tamaño máximo del request responde `413` (`HTTP_413`).
+
+### `GET /v1/emails` — búsqueda
+
+Parámetros: `sourceApp`, `status`, `from`, `to` (filtran `createdAt`: `>= from`, `< to`; sin `from` = últimos 30 días), `page` (≥ 1, por defecto 1), `pageSize` (1–100, por defecto 50) y hasta 5 filtros `metadata.{clave}={valor}`. Un `sourceApp` ajeno sin `admin` responde `403`.
+
+```json
+{ "items": [ { "id": "…", "status": "Queued", "sourceApp": "…", "subject": "…", "createdAt": "…Z", "sentAt": null, "metadata": { "taskCode": 57 } } ],
+  "page": 1, "pageSize": 50, "total": 1 }
+```
+
+El asunto de un correo `sensitive` se muestra como `(confidencial)`. Orden: `createdAt` descendente.
 
 ### Otros
 
 | Endpoint | Para |
 |---|---|
-| `GET /v1/emails?sourceApp=&status=&from=&to=&metadata.taskCode=` | buscar (paginado) |
 | `POST /v1/emails/{id}/retry` | reintentar a mano un `Failed` |
 | `POST /v1/emails/{id}/cancel` | cancelar uno todavía `Queued` |
 | `GET /v1/whoami` | devuelve la `SourceApp` y permisos de la key (permiso `send`); sirve para probar una key |
@@ -200,6 +227,8 @@ Retención: cuerpo y adjuntos 30 días; metadatos y estados 1 año.
 | `Sending:MaxPerMinute` | 120 | |
 | `Sending:BatchSize` | 20 | |
 | `Limits:MaxAttachmentMB` | 15 | total por correo (revisar con el tamaño real de los ZIP de evidencias de CRM) |
+| `Limits:MaxIdempotencyKeyLength` | 200 | largo máximo de `Idempotency-Key` |
+| `RateLimit:PerIpPerMinute` | 600 | límite por IP y minuto (≤ 0 = sin límite); con proxy inverso hay que configurar `ForwardedHeaders`, si no todas las llamadas comparten IP |
 | `Attachments:Path` | `D:\csd-mail\attachments` | carpeta por entorno; la cuenta del servicio necesita escritura |
 | `TestMode:RedirectTo` | `qa@…` | **vacío en Producción** — reemplaza `Test:RedirectEmailTo` del `App.config` de Tareas |
 | `TestMode:MaxRecipients` | 3 | |
@@ -300,6 +329,8 @@ Servidor SMTP lento o saturado. Bajar `Sending:MaxPerMinute`; revisar `mail_send
 |---|---|---|---|
 | 2026-12-11 | `OpenTelemetry.Exporter.Prometheus.AspNetCore` en versión prerelease (`1.21.0-beta.1`) | No existe versión estable | Cambiar a la estable cuando salga (ADR 0005) |
 | 2026-12-14 | El contrato se publica en `/scalar` (Scalar), el estándar dice `/swagger` | .NET 10 trae OpenAPI nativo; Scalar es la interfaz elegida | Desviación menor; actualizar el estándar o aceptarla |
+| 2026-12-14 | Búsqueda por `metadata` sin índice (`JSON_VALUE` sobre `nvarchar(max)`) | Acotada por `SourceApp`, rango de fechas (30 días por defecto) e índice `IX_EmailMessage_SourceApp_CreatedAt` | Columna calculada indexada si hace falta |
+| 2026-12-14 | Adjuntos huérfanos si el proceso cae entre el disco y la BD | El guardado en disco y el insert no son atómicos | Limpieza en el job de ES-6 |
 | 2026-12-11 | Datos en el esquema `mail` de la base DataInsight, no en base propia (desviación de ADR 0001) | El equipo no quiere administrar otra base | Mover a base propia si la carga o la disponibilidad de DataInsight afectan al correo (ADR 0005) |
 
 ## 12. Historial de cambios

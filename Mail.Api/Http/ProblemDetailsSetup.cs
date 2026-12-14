@@ -20,6 +20,8 @@ public static class ProblemDetailsSetup
                     401 => ErrorCodes.AuthInvalidKey,
                     403 => ErrorCodes.AuthForbidden,
                     404 => ErrorCodes.NotFound,
+                    409 => ErrorCodes.InvalidState,
+                    429 => ErrorCodes.RateLimited,
                     500 => ErrorCodes.InternalError,
                     _ => $"HTTP_{status}",
                 };

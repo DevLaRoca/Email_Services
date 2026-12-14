@@ -7,4 +7,6 @@ public static class ErrorCodes
     public const string NotFound         = "NOT_FOUND";          // 404
     public const string ValidationFailed = "VALIDATION_FAILED";  // 400 genérico de model binding
     public const string InternalError    = "INTERNAL_ERROR";     // 500
+    public const string RateLimited      = "RATE_LIMITED";       // 429
+    public const string InvalidState     = "EMAIL_INVALID_STATE"; // 409
 }

@@ -1,8 +1,10 @@
 using Mail.Api.Data;
+using Mail.Api.Emails;
 using Mail.Api.Http;
 using Mail.Api.Logging;
 using Mail.Api.Security;
 using Microsoft.AspNetCore.OpenApi;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.OpenApi;
 using Scalar.AspNetCore;
@@ -14,7 +16,10 @@ builder.AddMailSerilog();
 builder.Services.AddWindowsService(o => o.ServiceName = "csd-mail");
 builder.Services.AddControllers();
 builder.Services.AddMailProblemDetails();
+builder.Services.AddExceptionHandler<MailApiExceptionHandler>();
 builder.Services.AddMailApiKeyAuth();
+builder.Services.AddMailEmails(builder.Configuration);
+builder.Services.AddMailRateLimit(builder.Configuration);
 builder.Services.AddOpenApi(o => o.AddDocumentTransformer((document, _, _) =>
 {
     document.Components ??= new OpenApiComponents();
@@ -49,6 +54,8 @@ app.UseSerilogRequestLogging();
 app.UseExceptionHandler();
 app.UseStatusCodePages();
 app.UseHttpsRedirection();
+// Antes de autenticar: los pedidos con key inválida (401) también cuentan, así se frena un barrido de keys.
+app.UseRateLimiter();
 app.UseAuthentication();
 app.UseMiddleware<SourceAppLogMiddleware>();
 app.UseAuthorization();
@@ -72,7 +79,7 @@ if (app.Environment.IsDevelopment())
 app.MapControllers();
 
 // Salud mínima: el proceso responde. El /health/ready real llega en la Fase 6.
-app.MapGet("/health/live", () => Results.Ok(new { status = "Healthy" })).AllowAnonymous();
+app.MapGet("/health/live", () => Results.Ok(new { status = "Healthy" })).AllowAnonymous().DisableRateLimiting();
 
 app.Run();
 

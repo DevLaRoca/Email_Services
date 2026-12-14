@@ -1,5 +1,6 @@
 using Mail.Api.Domain;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Query.SqlExpressions;
 
 namespace Mail.Api.Data;
 
@@ -16,5 +17,10 @@ public sealed class MailDbContext(DbContextOptions<MailDbContext> options) : DbC
     {
         modelBuilder.HasDefaultSchema("mail");
         modelBuilder.ApplyConfigurationsFromAssembly(typeof(MailDbContext).Assembly);
+        modelBuilder.HasDbFunction(typeof(MailDbContext).GetMethod(nameof(JsonValue), [typeof(string), typeof(string)])!)
+            .HasTranslation(args => new SqlFunctionExpression("JSON_VALUE", args, nullable: true,
+                argumentsPropagateNullability: [true, false], typeof(string), null));
     }
+
+    public static string? JsonValue(string? json, string path) => throw new NotSupportedException();
 }
