@@ -1,4 +1,5 @@
 using System.Net.Sockets;
+using Mail.Api.Storage;
 using MailKit;
 using MailKit.Net.Smtp;
 using MailKit.Security;
@@ -33,6 +34,7 @@ public static class SmtpErrorClassifier
         SmtpCommandException { StatusCode: var status } when (int)status is >= 500 and <= 599 => (SendCodes.Rejected, false),
         TimeoutException or OperationCanceledException => (SendCodes.Timeout, true),
         SmtpProtocolException or IOException or SocketException or ServiceNotConnectedException => (SendCodes.Connection, true),
+        ReportSourceUnavailableException => (SendCodes.AttachmentUnavailable, true),
         AttachmentUnavailableException => (SendCodes.AttachmentUnavailable, false),
         SendingConfigException => (SendCodes.Config, false),
         _ => null,

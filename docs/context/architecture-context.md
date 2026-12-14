@@ -33,7 +33,7 @@ En `Mail.Api/`:
 - `Controllers/` endpoints `/v1` (solo traducen HTTP a servicio; `EmailsController` → `/v1/emails`).
 - `Emails/` casos de uso de correo (`IEmailService`/`EmailService`), `RecipientMerger`, `TemplateRenderer`, `EmailCodes` y contratos de `/v1/emails` en `Emails/Contracts/`. No usa tipos MVC.
 - Errores esperados (validación, 403, 409): el servicio lanza `Http/MailApiException` (status + `code`) y `Http/MailApiExceptionHandler` la convierte en problem+json. Es la convención del proyecto en lugar de un tipo resultado; no se registra como error.
-- `Storage/` almacenamiento de adjuntos subidos (`IAttachmentStore`, `DiskAttachmentStore`).
+- `Storage/` almacenamiento de adjuntos subidos (`IAttachmentStore`, `DiskAttachmentStore`) y origen de reportes (`IReportFileSource`; stub `FolderReportFileSource` hasta `csd-reports`).
 - `Sending/` worker y envío SMTP (`EmailWorker`, `EmailDispatcher`, `MailKitSmtpSender`, reintentos, modo prueba). Usa `Data/`, `Domain/` y `Storage/`; no usa `Emails/`, `Controllers/` ni `Http/`. El worker solo arranca con `Smtp:Host` configurado.
 
 Tests con BD: LocalDB vía `LocalDbFixture` (colección `db`, base `MailTest_{guid}`; sin LocalDB se omiten con `Assert.SkipUnless`) y `DbApiFactory`.

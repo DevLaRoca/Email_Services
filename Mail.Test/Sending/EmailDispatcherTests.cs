@@ -21,6 +21,7 @@ public sealed class EmailDispatcherTests(LocalDbFixture db) : IDisposable
 {
     private const string Skip = "LocalDB no disponible";
     private readonly string folder = Path.Combine(Path.GetTempPath(), "mail-dispatcher-" + Guid.NewGuid().ToString("N"));
+    private readonly FakeReportFileSource reports = new();
     private readonly FakeTime time = new(DateTime.UtcNow);
 
     public void Dispose()
@@ -205,6 +206,45 @@ public sealed class EmailDispatcherTests(LocalDbFixture db) : IDisposable
     }
 
     [Fact]
+    public async Task AdjuntoReportEncontrado_SeEnvia()
+    {
+        Assert.SkipUnless(db.Available, Skip);
+        reports.Reports["render-1"] = [1, 2, 3];
+        var id = await SeedAsync(customize: e => e.Attachments.Add(ReportAttachment()));
+        var sender = new FakeSmtpSender();
+
+        await ProcessAsync(id, sender);
+
+        Assert.Equal(EmailStatus.Sent, (await LoadAsync(id)).Status);
+        Assert.Single(sender.Sent);
+    }
+
+    [Fact]
+    public async Task AdjuntoReportOrigenCaido_VuelveAQueued()
+    {
+        Assert.SkipUnless(db.Available, Skip);
+        reports.Unavailable = true;
+        var id = await SeedAsync(attempts: 1, customize: e => e.Attachments.Add(ReportAttachment()));
+        var sender = new FakeSmtpSender();
+
+        await ProcessAsync(id, sender);
+
+        var email = await LoadAsync(id);
+        Assert.Equal(EmailStatus.Queued, email.Status);
+        Assert.Equal(SendCodes.AttachmentUnavailable, email.LastErrorCode);
+        Assert.Equal(time.GetUtcNow().UtcDateTime.AddMinutes(1), email.NextAttemptAt, TimeSpan.FromMilliseconds(2));
+        Assert.Empty(sender.Sent);
+    }
+
+    private static EmailAttachment ReportAttachment() => new()
+    {
+        FileName = "r.pdf",
+        ContentType = "application/pdf",
+        StorageKind = AttachmentStorageKind.Report,
+        StorageRef = "render-1",
+    };
+
+    [Fact]
     public async Task RecuperadoPorOtraInstanciaAntesDeEnviar_NoSeEnvia()
     {
         Assert.SkipUnless(db.Available, Skip);
@@ -314,7 +354,7 @@ public sealed class EmailDispatcherTests(LocalDbFixture db) : IDisposable
     private EmailDispatcher NewDispatcher(MailDbContext context, FakeSmtpSender sender, string redirectTo = "", int batchSize = 20) => new(
         context,
         sender,
-        new MimeMessageFactory(new DiskAttachmentStore(Options.Create(new AttachmentsOptions { Path = folder }))),
+        new MimeMessageFactory(new DiskAttachmentStore(Options.Create(new AttachmentsOptions { Path = folder })), reports, Options.Create(new LayoutOptions())),
         new SendThrottle(Options.Create(new SendingOptions { MaxPerMinute = 0 })),
         Options.Create(new SmtpOptions { FromAddress = "noreply@dominio.com", FromName = "Correo" }),
         Options.Create(new SendingOptions { BatchSize = batchSize, OrphanMinutes = 10 }),

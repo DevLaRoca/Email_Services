@@ -1,13 +1,15 @@
 using Mail.Api.Domain;
 using Mail.Api.Storage;
+using Microsoft.Extensions.Options;
 using MimeKit;
 
 namespace Mail.Api.Sending;
 
-public sealed class MimeMessageFactory(IAttachmentStore store)
+public sealed class MimeMessageFactory(IAttachmentStore store, IReportFileSource reports, IOptions<LayoutOptions> layout)
 {
-    /// Lanza AttachmentUnavailableException si un adjunto Disk no existe o es StorageKind.Report (ES-5).
-    public MimeMessage Build(EmailMessage email, string fromAddress, string? fromName, TestModeResult routing)
+    /// Lanza AttachmentUnavailableException si un adjunto no existe (Disk o Report),
+    /// ReportSourceUnavailableException si el origen de reportes no responde.
+    public async Task<MimeMessage> BuildAsync(EmailMessage email, string fromAddress, string? fromName, TestModeResult routing, CancellationToken ct)
     {
         var message = new MimeMessage();
         message.From.Add(new MailboxAddress(fromName ?? "", fromAddress));
@@ -30,29 +32,40 @@ public sealed class MimeMessageFactory(IAttachmentStore store)
 
         message.Subject = routing.Subject;
 
-        var builder = new BodyBuilder { HtmlBody = (routing.OriginalRecipientsNote ?? "") + email.Body };
+        var builder = new BodyBuilder { HtmlBody = EmailLayoutRenderer.Render(
+            (routing.OriginalRecipientsNote ?? "") + email.Body, email.Layout, email.Signature, layout.Value.DefaultSignature) };
         try
         {
             foreach (var attachment in email.Attachments)
             {
-                if (attachment.StorageKind != AttachmentStorageKind.Disk)
+                Stream content;
+                ContentType fallbackType;
+                if (attachment.StorageKind == AttachmentStorageKind.Disk)
                 {
-                    throw new AttachmentUnavailableException("Adjunto no disponible");
+                    content = store.OpenRead(attachment.StorageRef)
+                        ?? throw new AttachmentUnavailableException("Adjunto no disponible");
+                    fallbackType = new ContentType("application", "octet-stream");
+                }
+                else
+                {
+                    var report = await reports.OpenAsync(attachment.StorageRef, email.SourceApp, ct).ConfigureAwait(false)
+                        ?? throw new AttachmentUnavailableException("Adjunto no disponible");
+                    content = report.Content;
+                    fallbackType = ContentType.TryParse(report.ContentType, out var reportType) ? reportType : new ContentType("application", "octet-stream");
                 }
 
                 // MimeKit copia el contenido al agregar el adjunto: el archivo se cierra enseguida,
                 // sin dejar el handle abierto hasta que el GC lo libere.
-                using var stream = store.OpenRead(attachment.StorageRef)
-                    ?? throw new AttachmentUnavailableException("Adjunto no disponible");
-                var contentType = ContentType.TryParse(attachment.ContentType, out var parsed) ? parsed : new ContentType("application", "octet-stream");
+                await using var stream = content;
+                var contentType = ContentType.TryParse(attachment.ContentType, out var parsed) ? parsed : fallbackType;
                 if (attachment.Inline)
                 {
-                    var resource = builder.LinkedResources.Add(attachment.FileName, stream, contentType);
+                    var resource = builder.LinkedResources.Add(attachment.FileName, stream, contentType, ct);
                     resource.ContentId = attachment.ContentId;
                 }
                 else
                 {
-                    builder.Attachments.Add(attachment.FileName, stream, contentType);
+                    builder.Attachments.Add(attachment.FileName, stream, contentType, ct);
                 }
             }
 

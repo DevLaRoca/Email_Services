@@ -48,6 +48,10 @@ public class SmtpErrorClassifierTests
     }
 
     [Fact]
+    public void OrigenDeReportesCaido_EsTransitorio() =>
+        Assert.Equal((SendCodes.AttachmentUnavailable, true), SmtpErrorClassifier.Classify(new Mail.Api.Storage.ReportSourceUnavailableException("x")));
+
+    [Fact]
     public void Desconocida_FallaDeInmediato() =>
         Assert.Equal((SendCodes.Error, false), SmtpErrorClassifier.Classify(new InvalidOperationException("x")));
 

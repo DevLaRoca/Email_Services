@@ -94,7 +94,7 @@ public sealed partial class EmailDispatcher(
                 }
 
                 stopwatch.Restart();
-                using var message = factory.Build(email, fromAddress, fromName, routing);
+                using var message = await factory.BuildAsync(email, fromAddress, fromName, routing, ct).ConfigureAwait(false);
                 var result = await sender.SendAsync(message, ct).ConfigureAwait(false);
                 stopwatch.Stop();
                 ApplySuccess(email, pending, routing, result, startedAt, (int)stopwatch.ElapsedMilliseconds);

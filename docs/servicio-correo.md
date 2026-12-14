@@ -71,8 +71,10 @@ Header obligatorio: `Idempotency-Key: <texto único por correo lógico>`.
   por defecto (se **suman** a los del pedido, sin repetir una dirección entre To/CC/BCC) y asunto
   (si lo tiene, reemplaza al del pedido, como hoy). Su cuerpo usa marcadores `{{CLAVE}}`; si viene
   `body`, se usa `body`.
-- `layout`: `corporativo` (encabezado institucional, firma y pie "no responda") o `ninguno`.
-  `signature` por defecto "Departamento de Sistemas".
+- `layout`: `corporativo` (por defecto: barra "LRGT", caja blanca, firma y pie "no responda") o `ninguno` (el cuerpo sale tal cual).
+  El diseño se aplica al enviar; `body` se guarda sin diseño. No hay heurística de "ya es HTML completo": quien manda un documento HTML completo debe usar `ninguno`.
+- `signature`: omitida → `Layout:DefaultSignature` ("Departamento de Sistemas"); vacía o de 1 carácter → sin bloque de firma;
+  otro texto → esa firma, codificada como HTML.
 - `sensitive: true` para correos con datos confidenciales (p. ej. contraseñas): el cuerpo no se
   loguea, no se devuelve en `GET` y se borra al quedar `Sent`.
 - Adjuntos inline: `{ "fileName": "logo.png", "contentBase64": "…", "inline": true, "contentId": "logo" }`
@@ -225,7 +227,7 @@ Retención: cuerpo y adjuntos 30 días; metadatos y estados 1 año.
 - Estado final `Sent`, `PartiallySent` (algún destinatario rechazado) o `Failed`. Cada intento queda en `EmailAttempt`.
 - El cuerpo de un correo `sensitive` se borra al quedar `Sent` o `PartiallySent`; en `Failed` se conserva para `retry`.
 - Remitente: el del `ApiClient`; si no tiene, `Smtp:FromAddress`/`Smtp:FromName`.
-- Adjuntos `renderId` (reportes) fallan con `ATTACHMENT_UNAVAILABLE` hasta ES-5.
+- Adjuntos `renderId` (reportes) se resuelven al enviar con `IReportFileSource` (hoy un stub que lee `{Reports:StubPath}/{sourceApp}/{renderId}.pdf`: cada app solo ve su subcarpeta). Si no existe: `ATTACHMENT_UNAVAILABLE` permanente; si el origen no responde: `ATTACHMENT_UNAVAILABLE` transitorio (se reintenta).
 
 **Modo prueba** (`TestMode:RedirectTo` con valor): el correo va solo a esas direcciones (máximo `TestMode:MaxRecipients`),
 sin CC ni BCC, con `[PRUEBA] ` en el asunto y un recuadro con el ambiente y los destinatarios originales.
@@ -262,6 +264,8 @@ sin CC ni BCC, con `[PRUEBA] ` en el asunto y un recuadro con el ambiente y los 
 | `Attachments:Path` | `D:\csd-mail\attachments` | carpeta por entorno; la cuenta del servicio necesita escritura |
 | `TestMode:RedirectTo` | `qa@…` | **vacío en Producción** (con valor, todo correo se redirige) — reemplaza `Test:RedirectEmailTo` del `App.config` de Tareas; varias direcciones separadas por `;` |
 | `TestMode:MaxRecipients` | 3 | máximo de direcciones de `RedirectTo` que se usan |
+| `Reports:StubPath` | `D:\\csd-mail\\reports` | carpeta del stub de reportes (`{sourceApp}/{renderId}.pdf`); vacío = ningún reporte existe |
+| `Layout:DefaultSignature` | `Departamento de Sistemas` | firma cuando el pedido no trae `signature`; vacía = sin firma |
 | `Seq:ServerUrl`, `Seq:ApiKey` | `http://seq:5341` | vacío = sin Seq |
 | `Logging:File:Path`, `Logging:File:RetainedDays` | `logs/csd-mail-.log`, 30 | vacío = sin archivo; ruta relativa a la carpeta de la aplicación |
 | `Scalar:ApiKey` | | solo Development, en user-secrets (`dotnet user-secrets set Scalar:ApiKey "<key>" --project Mail.Api`); nunca en `appsettings*.json` |
@@ -362,7 +366,9 @@ Servidor SMTP lento o saturado. Bajar `Sending:MaxPerMinute`; revisar `mail_send
 | 2026-12-14 | Búsqueda por `metadata` sin índice (`JSON_VALUE` sobre `nvarchar(max)`) | Acotada por `SourceApp`, rango de fechas (30 días por defecto) e índice `IX_EmailMessage_SourceApp_CreatedAt` | Columna calculada indexada si hace falta |
 | 2026-12-14 | Adjuntos huérfanos si el proceso cae entre el disco y la BD | El guardado en disco y el insert no son atómicos | Limpieza en el job de ES-6 |
 | 2026-12-14 | Envío "al menos una vez": si el proceso cae después de que el SMTP aceptó y antes de guardar, el correo vuelve a `Queued` como huérfano y se reenvía | El envío SMTP y el guardado en BD no son atómicos | Aceptado; evaluar un identificador de mensaje para que el destinatario deduplique |
-| 2026-12-14 | Adjuntos `renderId` (reportes) fallan con `ATTACHMENT_UNAVAILABLE` | La resolución de reportes llega en ES-5 | ES-5 |
+| 2026-12-14 | Los reportes salen de un stub en carpeta local (una subcarpeta por `SourceApp`), no de `csd-reports` | `csd-reports` aún no existe | La implementación real de `IReportFileSource` contra `csd-reports`, que valide la pertenencia |
+| 2026-12-14 | `IReportFileSource` es un stub de carpeta (`FolderReportFileSource`) | `csd-reports` aún no existe | Implementación HTTP cuando exista el servicio |
+| 2026-12-14 | La firma se codifica como HTML (`MailConfig` la insertaba sin codificar) | Seguridad | Aceptado |
 | 2026-12-11 | Datos en el esquema `mail` de la base DataInsight, no en base propia (desviación de ADR 0001) | El equipo no quiere administrar otra base | Mover a base propia si la carga o la disponibilidad de DataInsight afectan al correo (ADR 0005) |
 
 ## 12. Historial de cambios
