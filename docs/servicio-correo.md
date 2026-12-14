@@ -209,29 +209,59 @@ Retención: cuerpo y adjuntos 30 días; metadatos y estados 1 año.
 
 ## 6. Envío y reintentos
 
-- Worker toma lotes de `Queued` con `nextAttemptAt <= ahora` (con bloqueo de fila para poder
-  correr más de una instancia sin duplicar).
+- Worker (dentro del mismo servicio) toma lotes de `Queued` con `nextAttemptAt <= ahora` con bloqueo de fila
+  (`UPDLOCK, READPAST`), `high` primero; varias instancias no duplican. Solo arranca con `Smtp:Host` configurado.
+- Al arrancar y luego cada `Sending:OrphanMinutes`, los `Sending` con más de ese tiempo vuelven a `Queued`.
+- Una conexión SMTP por lote: se reusa entre los correos del lote y se cierra al terminarlo. Un error descarta la
+  conexión y queda registrado solo en el correo que lo provocó (`EmailAttempt` y log con su `EmailId`); el siguiente
+  correo abre una conexión nueva.
 - Errores **transitorios** (timeout, conexión, 4xx SMTP temporales): reintento a 1 min, 5 min,
-  30 min, 2 h, 6 h → después `Failed`.
-- Errores **permanentes** (autenticación, dirección rechazada 5xx, adjunto inexistente): `Failed`
-  sin reintento.
-- Límite de envíos por minuto configurable, para no ser bloqueados por el servidor SMTP.
+  30 min, 2 h, 6 h → después `Failed`. Máximo 6 intentos (el intento 1 falla → 1 min; el 5 → 6 h; el 6 → `Failed`).
+- Errores **permanentes** (autenticación, dirección rechazada 5xx, adjunto inexistente, configuración, error no clasificado):
+  `Failed` sin reintento.
+- Límite de envíos por minuto configurable (`Sending:MaxPerMinute`), para no ser bloqueados por el servidor SMTP.
 - Prioridad `high` se procesa antes (alertas operativas).
+- Entrega **al menos una vez**: si el proceso cae después de que el SMTP aceptó y antes de guardar, el correo se reenvía.
+- Estado final `Sent`, `PartiallySent` (algún destinatario rechazado) o `Failed`. Cada intento queda en `EmailAttempt`.
+- El cuerpo de un correo `sensitive` se borra al quedar `Sent` o `PartiallySent`; en `Failed` se conserva para `retry`.
+- Remitente: el del `ApiClient`; si no tiene, `Smtp:FromAddress`/`Smtp:FromName`.
+- Adjuntos `renderId` (reportes) fallan con `ATTACHMENT_UNAVAILABLE` hasta ES-5.
+
+**Modo prueba** (`TestMode:RedirectTo` con valor): el correo va solo a esas direcciones (máximo `TestMode:MaxRecipients`),
+sin CC ni BCC, con `[PRUEBA] ` en el asunto y un recuadro con el ambiente y los destinatarios originales.
+
+**Códigos de error** (`LastErrorMessage` es el mensaje público; el detalle del servidor solo queda en `EmailAttempt.ErrorMessage` y en el log):
+
+| Código | Reintento | Mensaje público |
+|---|---|---|
+| `SMTP_TIMEOUT` | sí | Tiempo de espera agotado con el servidor de correo |
+| `SMTP_CONNECTION` | sí | No se pudo conectar con el servidor de correo |
+| `SMTP_TEMPORARY` | sí | El servidor de correo rechazó temporalmente el envío |
+| `SMTP_ERROR` | no | Error al enviar el correo |
+| `SMTP_AUTH` | no | Error de autenticación con el servidor de correo |
+| `SMTP_REJECTED` | no | El servidor de correo rechazó el mensaje o sus destinatarios |
+| `SMTP_CONFIG` | no | Configuración de envío inválida |
+| `ATTACHMENT_UNAVAILABLE` | no | Un adjunto no está disponible |
 
 ## 7. Configuración
 
 | Clave | Ejemplo | Nota |
 |---|---|---|
-| `Smtp:Host`, `Smtp:Port`, `Smtp:User`, `Smtp:Password`, `Smtp:UseTls` | | password protegida, nunca en git |
+| `Smtp:Host`, `Smtp:Port`, `Smtp:User`, `Smtp:Password` | | `Host` vacío = el worker no arranca; `Password` solo en user-secrets o variable de entorno, nunca en git |
+| `Smtp:Security` | `Auto` | `Auto`, `StartTls`, `SslOnConnect` o `None` |
 | `Smtp:TimeoutMs` | 30000 | igual al actual `MailConfig.DefaultTimeoutMs` |
-| `Sending:MaxPerMinute` | 120 | |
+| `Smtp:FromAddress`, `Smtp:FromName` | | remitente por defecto si el `ApiClient` no tiene |
+| `Sending:Enabled` | true | `false` apaga el worker |
+| `Sending:MaxPerMinute` | 120 | ≤ 0 = sin límite |
 | `Sending:BatchSize` | 20 | |
+| `Sending:PollIntervalSeconds` | 5 | espera con la cola vacía |
+| `Sending:OrphanMinutes` | 10 | un `Sending` más viejo vuelve a `Queued` (al arrancar y cada ese intervalo) |
 | `Limits:MaxAttachmentMB` | 15 | total por correo (revisar con el tamaño real de los ZIP de evidencias de CRM) |
 | `Limits:MaxIdempotencyKeyLength` | 200 | largo máximo de `Idempotency-Key` |
 | `RateLimit:PerIpPerMinute` | 600 | límite por IP y minuto (≤ 0 = sin límite); con proxy inverso hay que configurar `ForwardedHeaders`, si no todas las llamadas comparten IP |
 | `Attachments:Path` | `D:\csd-mail\attachments` | carpeta por entorno; la cuenta del servicio necesita escritura |
-| `TestMode:RedirectTo` | `qa@…` | **vacío en Producción** — reemplaza `Test:RedirectEmailTo` del `App.config` de Tareas |
-| `TestMode:MaxRecipients` | 3 | |
+| `TestMode:RedirectTo` | `qa@…` | **vacío en Producción** (con valor, todo correo se redirige) — reemplaza `Test:RedirectEmailTo` del `App.config` de Tareas; varias direcciones separadas por `;` |
+| `TestMode:MaxRecipients` | 3 | máximo de direcciones de `RedirectTo` que se usan |
 | `Seq:ServerUrl`, `Seq:ApiKey` | `http://seq:5341` | vacío = sin Seq |
 | `Logging:File:Path`, `Logging:File:RetainedDays` | `logs/csd-mail-.log`, 30 | vacío = sin archivo; ruta relativa a la carpeta de la aplicación |
 | `Scalar:ApiKey` | | solo Development, en user-secrets (`dotnet user-secrets set Scalar:ApiKey "<key>" --project Mail.Api`); nunca en `appsettings*.json` |
@@ -331,6 +361,8 @@ Servidor SMTP lento o saturado. Bajar `Sending:MaxPerMinute`; revisar `mail_send
 | 2026-12-14 | El contrato se publica en `/scalar` (Scalar), el estándar dice `/swagger` | .NET 10 trae OpenAPI nativo; Scalar es la interfaz elegida | Desviación menor; actualizar el estándar o aceptarla |
 | 2026-12-14 | Búsqueda por `metadata` sin índice (`JSON_VALUE` sobre `nvarchar(max)`) | Acotada por `SourceApp`, rango de fechas (30 días por defecto) e índice `IX_EmailMessage_SourceApp_CreatedAt` | Columna calculada indexada si hace falta |
 | 2026-12-14 | Adjuntos huérfanos si el proceso cae entre el disco y la BD | El guardado en disco y el insert no son atómicos | Limpieza en el job de ES-6 |
+| 2026-12-14 | Envío "al menos una vez": si el proceso cae después de que el SMTP aceptó y antes de guardar, el correo vuelve a `Queued` como huérfano y se reenvía | El envío SMTP y el guardado en BD no son atómicos | Aceptado; evaluar un identificador de mensaje para que el destinatario deduplique |
+| 2026-12-14 | Adjuntos `renderId` (reportes) fallan con `ATTACHMENT_UNAVAILABLE` | La resolución de reportes llega en ES-5 | ES-5 |
 | 2026-12-11 | Datos en el esquema `mail` de la base DataInsight, no en base propia (desviación de ADR 0001) | El equipo no quiere administrar otra base | Mover a base propia si la carga o la disponibilidad de DataInsight afectan al correo (ADR 0005) |
 
 ## 12. Historial de cambios

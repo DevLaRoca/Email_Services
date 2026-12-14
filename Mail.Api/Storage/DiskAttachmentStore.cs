@@ -48,6 +48,18 @@ public sealed class DiskAttachmentStore(IOptions<AttachmentsOptions> options) : 
         return Task.CompletedTask;
     }
 
+    public Stream? OpenRead(string storageRef)
+    {
+        var root = System.IO.Path.TrimEndingDirectorySeparator(Root) + System.IO.Path.DirectorySeparatorChar;
+        var full = System.IO.Path.GetFullPath(System.IO.Path.Combine(root, storageRef));
+        if (!full.StartsWith(root, StringComparison.OrdinalIgnoreCase) || !File.Exists(full))
+        {
+            return null;
+        }
+
+        return new FileStream(full, FileMode.Open, FileAccess.Read, FileShare.Read);
+    }
+
     private static string Sanitize(string fileName)
     {
         var name = System.IO.Path.GetFileName(fileName.Replace('\\', '/'));

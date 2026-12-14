@@ -11,7 +11,7 @@
 - [x] ES-1 — Fase 1 — Modelo de datos (EF Core, esquema mail) — ✅ Modelo EF Core en esquema mail (6 entidades, InitialCreate + baseline 004); aplicado en Test_DataInsight
 - [x] ES-2 — Fase 2 — Base de la API (logging, correlación, API key, errores, OpenAPI) — ✅ Base de la API: Serilog, X-Correlation-Id, API key SHA-256 (send/admin), problem+json, OpenAPI+Scalar en Development, servicio Windows, GET /v1/whoami
 - [x] ES-3 — Fase 3 — Encolado (endpoints /v1/emails) — ✅ Encolado /v1/emails: POST JSON/multipart idempotente, plantillas {{CLAVE}}, adjuntos en disco, GET/búsqueda por SourceApp, retry/cancel, rate limit por IP
-- [ ] ES-4 — Fase 4 — Worker y envío SMTP (cola, reintentos, modo prueba)
+- [x] ES-4 — Fase 4 — Worker y envío SMTP (cola, reintentos, modo prueba) — ✅ worker y envío SMTP: una conexión por lote, modo prueba, reintentos, recuperación de huérfanos
 - [ ] ES-5 — Fase 5 — Plantillas y adjuntos
 - [ ] ES-6 — Fase 6 — Salud, métricas y limpieza
 - [ ] ES-7 — Fase 7 — Cliente NuGet Mail.Client (net48 + net10.0)

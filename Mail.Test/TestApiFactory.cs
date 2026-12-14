@@ -28,10 +28,19 @@ public sealed class TestApiFactory : WebApplicationFactory<Program>
 
         builder.UseSetting("ConnectionStrings:Mail", "");
         builder.UseSetting("Seq:ServerUrl", "");
+
+        // El host de pruebas corre en Development y carga los user-secrets del desarrollador (Smtp:*):
+        // sin esto el worker real enviaría por el SMTP de la empresa los correos de la base de pruebas.
+        builder.UseSetting("Sending:Enabled", "false");
+        builder.UseSetting("Smtp:Host", "");
         builder.UseSetting("Logging:File:Path", "");
         builder.ConfigureTestServices(services =>
         {
             services.AddSingleton<IApiClientStore>(Store);
+            foreach (var worker in services.Where(d => d.ImplementationType == typeof(Mail.Api.Sending.EmailWorker)).ToList())
+            {
+                services.Remove(worker);
+            }
         });
     }
 }

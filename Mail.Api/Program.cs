@@ -3,6 +3,7 @@ using Mail.Api.Emails;
 using Mail.Api.Http;
 using Mail.Api.Logging;
 using Mail.Api.Security;
+using Mail.Api.Sending;
 using Microsoft.AspNetCore.OpenApi;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
@@ -19,6 +20,7 @@ builder.Services.AddMailProblemDetails();
 builder.Services.AddExceptionHandler<MailApiExceptionHandler>();
 builder.Services.AddMailApiKeyAuth();
 builder.Services.AddMailEmails(builder.Configuration);
+builder.Services.AddMailSending(builder.Configuration);
 builder.Services.AddMailRateLimit(builder.Configuration);
 builder.Services.AddOpenApi(o => o.AddDocumentTransformer((document, _, _) =>
 {
