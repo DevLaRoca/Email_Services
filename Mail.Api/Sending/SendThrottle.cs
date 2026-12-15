@@ -3,6 +3,10 @@ using Microsoft.Extensions.Options;
 
 namespace Mail.Api.Sending;
 
+/// <summary>
+/// Solo suaviza el ritmo de envío dentro de cada instancia. El límite real de <c>Sending:MaxPerMinute</c>
+/// es el global contado en SQL al reclamar el lote (<c>EmailDispatcher.ClaimSql</c>).
+/// </summary>
 public sealed class SendThrottle : IDisposable
 {
     private readonly TokenBucketRateLimiter? limiter;

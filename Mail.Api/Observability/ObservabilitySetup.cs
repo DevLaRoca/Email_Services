@@ -1,14 +1,19 @@
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Options;
 using OpenTelemetry.Metrics;
 
 namespace Mail.Api.Observability;
 
 public static class ObservabilitySetup
 {
+    private static readonly Action<ILogger, Exception?> LogMonitoringOpen = LoggerMessage.Define(
+        LogLevel.Warning, new EventId(1, nameof(LogMonitoringOpen)), "Monitoring:AllowedNetworks está vacía: /health/ready y /metrics solo responden desde el propio servidor (loopback)");
+
     public static IServiceCollection AddMailObservability(this IServiceCollection services, IConfiguration configuration)
     {
         services.Configure<HealthOptions>(configuration.GetSection("Health"));
+        services.Configure<MonitoringOptions>(configuration.GetSection("Monitoring"));
         services.TryAddSingleton(TimeProvider.System);
         services.AddSingleton<MailMetrics>();
         services.AddScoped<QueueStats>();
@@ -17,7 +22,8 @@ public static class ObservabilitySetup
         services.AddHealthChecks()
             .AddCheck<DatabaseHealthCheck>("database")
             .AddCheck<SmtpHealthCheck>("smtp")
-            .AddCheck<QueueHealthCheck>("queue");
+            .AddCheck<QueueHealthCheck>("queue")
+            .AddCheck<StorageHealthCheck>("storage");
         services.AddOpenTelemetry().WithMetrics(metrics => metrics
             .AddMeter(MailMetrics.MeterName)
             .AddAspNetCoreInstrumentation()
@@ -32,6 +38,18 @@ public static class ObservabilitySetup
         app.MapHealthChecks("/health/ready", new HealthCheckOptions { ResponseWriter = HealthResponseWriter.WriteAsync })
             .AllowAnonymous();
         app.MapPrometheusScrapingEndpoint("/metrics").AllowAnonymous();
+        return app;
+    }
+
+    public static WebApplication UseMailMonitoringAccess(this WebApplication app)
+    {
+        var options = app.Services.GetRequiredService<IOptions<MonitoringOptions>>().Value;
+        if (options.AllowedNetworks.Count == 0 && !app.Environment.IsDevelopment())
+        {
+            LogMonitoringOpen(app.Services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(ObservabilitySetup)), null);
+        }
+
+        app.UseMiddleware<MonitoringAccessMiddleware>();
         return app;
     }
 }

@@ -198,6 +198,9 @@ namespace Mail.Api.Data.Migrations
                     b.HasIndex("EmailId")
                         .HasDatabaseName("IX_EmailAttempt_EmailId");
 
+                    b.HasIndex("StartedAt")
+                        .HasDatabaseName("IX_EmailAttempt_StartedAt");
+
                     b.ToTable("EmailAttempt", "mail", t =>
                         {
                             t.HasCheckConstraint("CK_EmailAttempt_Result", "[Result] IN ('Sent', 'PartiallySent', 'TransientError', 'PermanentError')");

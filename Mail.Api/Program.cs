@@ -1,3 +1,4 @@
+using Mail.Api.Configuration;
 using Mail.Api.Data;
 using Mail.Api.Emails;
 using Mail.Api.Http;
@@ -14,6 +15,7 @@ using Scalar.AspNetCore;
 using Serilog;
 
 var builder = WebApplication.CreateBuilder(args);
+builder.Configuration.AddDpapiSecrets();
 
 builder.AddMailSerilog();
 builder.Services.AddWindowsService(o => o.ServiceName = "csd-mail");
@@ -26,6 +28,7 @@ builder.Services.AddMailSending(builder.Configuration);
 builder.Services.AddMailRateLimit(builder.Configuration);
 builder.Services.AddMailObservability(builder.Configuration);
 builder.Services.AddMailRetention(builder.Configuration);
+builder.Services.AddMailReverseProxy(builder.Configuration);
 builder.Services.AddOpenApi(o => o.AddDocumentTransformer((document, _, _) =>
 {
     document.Components ??= new OpenApiComponents();
@@ -55,11 +58,12 @@ builder.Services.AddScoped<IApiClientStore, ApiClientStore>();
 
 var app = builder.Build();
 
+app.UseMailReverseProxy();
 app.UseMiddleware<CorrelationIdMiddleware>();
+app.UseMailMonitoringAccess();
 app.UseSerilogRequestLogging();
 app.UseExceptionHandler();
 app.UseStatusCodePages();
-app.UseHttpsRedirection();
 // Antes de autenticar: los pedidos con key inválida (401) también cuentan, así se frena un barrido de keys.
 app.UseRateLimiter();
 app.UseAuthentication();

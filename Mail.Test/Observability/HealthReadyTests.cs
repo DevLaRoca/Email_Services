@@ -20,6 +20,7 @@ public sealed class HealthReadyTests
         await using var own = await OwnDbAsync();
         Assert.SkipUnless(own.Available, Skip);
         using var factory = new DbApiFactory(own.ConnectionString, SmtpConfigured);
+        Directory.CreateDirectory(factory.AttachmentsPath);
 
         var (status, json) = await GetReadyAsync(factory);
 
@@ -29,6 +30,7 @@ public sealed class HealthReadyTests
         Assert.Equal("Healthy", checks.GetProperty("database").GetProperty("status").GetString());
         Assert.Equal("Healthy", checks.GetProperty("smtp").GetProperty("status").GetString());
         Assert.Equal("Healthy", checks.GetProperty("queue").GetProperty("status").GetString());
+        Assert.Equal("Healthy", checks.GetProperty("storage").GetProperty("status").GetString());
         Assert.True(checks.GetProperty("database").TryGetProperty("ms", out _));
         Assert.Equal(0, checks.GetProperty("queue").GetProperty("oldestPendingSeconds").GetInt32());
         Assert.False(string.IsNullOrWhiteSpace(json.GetProperty("version").GetString()));
@@ -86,6 +88,7 @@ public sealed class HealthReadyTests
         await using var own = await OwnDbAsync();
         Assert.SkipUnless(own.Available, Skip);
         using var factory = new DbApiFactory(own.ConnectionString, SmtpConfigured);
+        Directory.CreateDirectory(factory.AttachmentsPath);
         await SeedQueuedAsync(factory, DateTime.UtcNow.AddHours(6));
 
         var (status, json) = await GetReadyAsync(factory);
@@ -94,6 +97,33 @@ public sealed class HealthReadyTests
         var queue = json.GetProperty("checks").GetProperty("queue");
         Assert.Equal("Healthy", queue.GetProperty("status").GetString());
         Assert.Equal(0, queue.GetProperty("oldestPendingSeconds").GetInt32());
+    }
+
+    [Fact]
+    public async Task CarpetaDeAdjuntosInaccesible_503ConTextoFijoSinLaRuta()
+    {
+        await using var own = await OwnDbAsync();
+        Assert.SkipUnless(own.Available, Skip);
+        var blocker = Path.Combine(Path.GetTempPath(), "mail-health-" + Guid.NewGuid().ToString("N"));
+        await File.WriteAllTextAsync(blocker, "x", TestContext.Current.CancellationToken);
+        try
+        {
+            var impossible = Path.Combine(blocker, "adjuntos");
+            using var factory = new DbApiFactory(own.ConnectionString, new Dictionary<string, string>(SmtpConfigured) { ["Attachments:Path"] = impossible });
+
+            var response = await factory.CreateClient().GetAsync("/health/ready", TestContext.Current.CancellationToken);
+            var body = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+            var storage = JsonDocument.Parse(body).RootElement.GetProperty("checks").GetProperty("storage");
+
+            Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+            Assert.Equal("Unhealthy", storage.GetProperty("status").GetString());
+            Assert.Equal("Carpeta de adjuntos no accesible", storage.GetProperty("error").GetString());
+            Assert.DoesNotContain(blocker, body, StringComparison.OrdinalIgnoreCase);
+        }
+        finally
+        {
+            File.Delete(blocker);
+        }
     }
 
     private static async Task<LocalDbFixture> OwnDbAsync()

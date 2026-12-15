@@ -27,5 +27,6 @@ public sealed class EmailAttemptConfiguration : IEntityTypeConfiguration<EmailAt
             .OnDelete(DeleteBehavior.Cascade)
             .HasConstraintName("FK_EmailAttempt_EmailMessage");
         builder.HasIndex(x => x.EmailId).HasDatabaseName("IX_EmailAttempt_EmailId");
+        builder.HasIndex(x => x.StartedAt).HasDatabaseName("IX_EmailAttempt_StartedAt");
     }
 }

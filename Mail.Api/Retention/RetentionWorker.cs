@@ -1,3 +1,5 @@
+using Mail.Api.Data;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 
 namespace Mail.Api.Retention;
@@ -24,8 +26,30 @@ public sealed partial class RetentionWorker(
                 try
                 {
                     using var scope = scopes.CreateScope();
-                    var result = await scope.ServiceProvider.GetRequiredService<RetentionJob>().RunAsync(stoppingToken).ConfigureAwait(false);
-                    LogResult(logger, result.BodiesPurged, result.AttachmentsPurged, result.RecordsDeleted, result.OrphanFilesDeleted);
+                    var db = scope.ServiceProvider.GetRequiredService<MailDbContext>();
+                    await db.Database.OpenConnectionAsync(stoppingToken).ConfigureAwait(false);
+                    try
+                    {
+                        if (!await RetentionLock.TryAcquireAsync(db, stoppingToken).ConfigureAwait(false))
+                        {
+                            LogSkipped(logger);
+                            continue;
+                        }
+
+                        try
+                        {
+                            var result = await scope.ServiceProvider.GetRequiredService<RetentionJob>().RunAsync(stoppingToken).ConfigureAwait(false);
+                            LogResult(logger, result.BodiesPurged, result.AttachmentsPurged, result.RecordsDeleted, result.OrphanFilesDeleted);
+                        }
+                        finally
+                        {
+                            await RetentionLock.ReleaseAsync(db, CancellationToken.None).ConfigureAwait(false);
+                        }
+                    }
+                    finally
+                    {
+                        await db.Database.CloseConnectionAsync().ConfigureAwait(false);
+                    }
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException || !stoppingToken.IsCancellationRequested)
                 {
@@ -65,6 +89,9 @@ public sealed partial class RetentionWorker(
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Limpieza de retención: cuerpos {Bodies}, adjuntos {Attachments}, registros {Records}, archivos huérfanos {Orphans}")]
     private static partial void LogResult(ILogger logger, int bodies, int attachments, int records, int orphans);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Retención en curso en otra instancia; se omite")]
+    private static partial void LogSkipped(ILogger logger);
 
     [LoggerMessage(Level = LogLevel.Error, Message = "Error en la limpieza de retención; se reintenta mañana")]
     private static partial void LogError(ILogger logger, Exception exception);

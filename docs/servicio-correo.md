@@ -1,6 +1,6 @@
 # `csd-mail` — servicio de correo
 
-Estado: **propuesto**. Cumple el [estándar de servicio](estandar-servicio.md). Decisiones de diseño:
+Estado: **1.0.0 — listo para instalar**. Cumple el [estándar de servicio](estandar-servicio.md). Decisiones de diseño:
 [ADR 0002](adr/0002-correo-asincrono-outbox.md), [ADR 0005](adr/0005-decisiones-implementacion-correo.md).
 Uso actual y transición: [análisis de consumidores](analisis-consumidores-correo.md).
 
@@ -173,7 +173,7 @@ El asunto de un correo `sensitive` se muestra como `(confidencial)`. Orden: `cre
 | `POST /v1/emails/{id}/cancel` | cancelar uno todavía `Queued` |
 | `GET /v1/whoami` | devuelve la `SourceApp` y permisos de la key (permiso `send`); sirve para probar una key |
 | `GET /health/live` | el proceso responde |
-| `GET /health/ready` | salud: checks `database`, `smtp` (prueba cacheada 30 s) y `queue`; JSON del estándar (`status`, `checks.*.status/ms/error`, `queue.oldestPendingSeconds`, `version`); 200 si todo sano, 503 si algo falla. Anónimo, con el límite por IP de `RateLimit:PerIpPerMinute`: `error` trae texto fijo (en `smtp`, `código: mensaje`, ej. `SMTP_AUTH: Error de autenticación…`); el detalle está en Seq |
+| `GET /health/ready` | salud: checks `database`, `smtp` (prueba cacheada 30 s), `queue` y `storage` (carpeta de adjuntos accesible y con escritura); JSON del estándar (`status`, `checks.*.status/ms/error`, `queue.oldestPendingSeconds`, `version`); 200 si todo sano, 503 si algo falla. Anónimo, con el límite por IP de `RateLimit:PerIpPerMinute`: `error` trae texto fijo (en `smtp`, `código: mensaje`, ej. `SMTP_AUTH: Error de autenticación…`); el detalle está en Seq |
 | `GET /metrics` | métricas `mail_*` y HTTP para Prometheus. Anónimo, con el límite por IP de `RateLimit:PerIpPerMinute` |
 
 ### Administración (permiso `admin`, lo usa DataInsight)
@@ -227,7 +227,7 @@ JSON para correos sin adjuntos o con adjuntos chicos; `multipart/form-data` para
 builder.Services.AddHttpClient("csd-mail", (sp, http) =>
 {
     var config = sp.GetRequiredService<IConfiguration>();
-    http.BaseAddress = new Uri(config["CsdMail:BaseUrl"]!);   // p. ej. https://mail.csd.interno/
+    http.BaseAddress = new Uri(config["CsdMail:BaseUrl"]!);   // p. ej. http://mail.csd.interno:5080/
     http.DefaultRequestHeaders.Add("X-Api-Key", config["CsdMail:ApiKey"]);
     http.Timeout = TimeSpan.FromSeconds(10);
 });
@@ -413,14 +413,15 @@ sin CC ni BCC, con `[PRUEBA] ` en el asunto y un recuadro con el ambiente y los 
 | `Smtp:TimeoutMs` | 30000 | igual al actual `MailConfig.DefaultTimeoutMs` |
 | `Smtp:FromAddress`, `Smtp:FromName` | | remitente por defecto si el `ApiClient` no tiene |
 | `Sending:Enabled` | true | `false` apaga el worker |
-| `Sending:MaxPerMinute` | 120 | ≤ 0 = sin límite |
+| `Sending:MaxPerMinute` | 120 | límite **global entre todas las instancias**, contado en SQL al reclamar el lote (envíos en curso + intentos de los últimos 60 s); poner el mismo valor en todos los nodos; ≤ 0 = sin límite |
 | `Sending:BatchSize` | 20 | |
 | `Sending:PollIntervalSeconds` | 5 | espera con la cola vacía |
 | `Sending:OrphanMinutes` | 10 | un `Sending` más viejo vuelve a `Queued` (al arrancar y cada ese intervalo) |
 | `Limits:MaxAttachmentMB` | 15 | total por correo (revisar con el tamaño real de los ZIP de evidencias de CRM) |
 | `Limits:MaxIdempotencyKeyLength` | 200 | largo máximo de `Idempotency-Key` |
-| `RateLimit:PerIpPerMinute` | 600 | límite por IP y minuto (≤ 0 = sin límite); con proxy inverso hay que configurar `ForwardedHeaders`, si no todas las llamadas comparten IP |
-| `Attachments:Path` | `D:\csd-mail\attachments` | carpeta por entorno; la cuenta del servicio necesita escritura |
+| `RateLimit:PerIpPerMinute` | 600 | límite por IP y minuto, **por instancia** (≤ 0 = sin límite); con balanceador hay que configurar `ReverseProxy`, si no todas las llamadas comparten IP |
+| `ReverseProxy:KnownProxies`, `ReverseProxy:KnownNetworks` | `[]` | IP exactas y CIDR del balanceador; con valores se habilita `ForwardedHeaders` (`X-Forwarded-For`/`Proto`, un salto) y la restricción por IP, el rate limit y los logs ven la IP real del cliente. Vacías = no se procesan. Un valor inválido corta el arranque. En `KnownNetworks` el prefijo mínimo es `/16` en IPv4 y `/48` en IPv6; una red más amplia también corta el arranque |
+| `Attachments:Path` | `D:\csd-mail\attachments` | carpeta por entorno; la cuenta del servicio necesita escritura. Admite una ruta UNC (`\\servidor\csd-mail\attachments`); con varias instancias es **obligatoria** (carpeta compartida) |
 | `TestMode:RedirectTo` | `qa@…` | **vacío en Producción** (con valor, todo correo se redirige) — reemplaza `Test:RedirectEmailTo` del `App.config` de Tareas; varias direcciones separadas por `;` |
 | `TestMode:MaxRecipients` | 3 | máximo de direcciones de `RedirectTo` que se usan |
 | `Reports:StubPath` | `D:\\csd-mail\\reports` | carpeta del stub de reportes (`{sourceApp}/{renderId}.pdf`); vacío = ningún reporte existe |
@@ -434,6 +435,9 @@ sin CC ni BCC, con `[PRUEBA] ` en el asunto y un recuadro con el ambiente y los 
 | `Layout:DefaultSignature` | `Departamento de Sistemas` | firma cuando el pedido no trae `signature`; vacía = sin firma |
 | `Seq:ServerUrl`, `Seq:ApiKey` | `http://seq:5341` | vacío = sin Seq |
 | `Logging:File:Path`, `Logging:File:RetainedDays` | `logs/csd-mail-.log`, 30 | vacío = sin archivo; ruta relativa a la carpeta de la aplicación |
+| `Monitoring:AllowedNetworks` | `["10.0.6.0/24"]` | IP o CIDR desde donde se permite `/health/ready` y `/metrics` (el loopback siempre); el resto recibe `404`. Vacía = sin restricción solo en Development; en otro ambiente, vacía = solo loopback (con un Warning al arrancar). Con balanceador, configurar `ReverseProxy:KnownProxies`/`KnownNetworks`, porque `RemoteIpAddress` sería la del balanceador |
+| Prefijo `dpapi:` | `dpapi:<base64>` | cualquier valor de configuración con este prefijo se descifra al arrancar (DPAPI `LocalMachine`, entropía `csd-mail`); se genera con `deploy/protect-secret.ps1` en el mismo servidor. Un valor inválido corta el arranque nombrando la clave |
+| `Kestrel:Endpoints:Http` | `Url` `http://*:5080` | Solo red interna, sin TLS; ver `deploy/appsettings.Production.example.json` |
 | `Scalar:ApiKey` | | solo Development, en user-secrets (`dotnet user-secrets set Scalar:ApiKey "<key>" --project Mail.Api`); nunca en `appsettings*.json` |
 
 ### Alta de una API key
@@ -480,7 +484,7 @@ OpenTelemetry). Prometheus las raspa; Grafana las grafica.
 
 En Prometheus los counters salen con sufijo `_total`; los instrumentos no llevan unidad para que el exporter no agregue sufijos. `mail_queue_pending` tiene una serie por `priority` (`High`, `Normal`, `Low`) y cuenta los `Queued`. `oldestPendingSeconds` (también `mail_queue_oldest_seconds`) es la antigüedad del `Queued` con `NextAttemptAt` vencido más viejo; un reintento programado a futuro no cuenta como atascado. Los reintentos transitorios no suman a `mail_failed_total`.
 
-Dashboard Grafana: enviados/fallidos por hora y por aplicación, cola pendiente, errores por código.
+Dashboard Grafana: enviados/fallidos por hora y por aplicación, cola pendiente, errores por código. Está en `deploy/grafana/csd-mail-dashboard.json` (importable).
 
 Búsquedas útiles en Seq:
 - `Service = 'csd-mail' and @Level = 'Error'`
@@ -522,6 +526,12 @@ El canal de alertas de `csd-mail` **no** puede ser `csd-mail` (webhook de Teams 
 3. Los correos `Failed` por este motivo se reintentan con `POST /v1/emails/{id}/retry` (o
    reintento masivo por filtro, cuando exista).
 
+### Publicar una versión
+Por el pipeline `azure-pipelines.yml` o a mano; el procedimiento completo está en [despliegue](despliegue.md) (puntos 2 y 3).
+
+### Volver a la versión anterior
+`rollback.ps1` en el servidor; ver [despliegue](despliegue.md) (punto 4).
+
 ### `SMTP_TIMEOUT` frecuente
 Servidor SMTP lento o saturado. Bajar `Sending:MaxPerMinute`; revisar `mail_send_duration_ms`.
 
@@ -529,10 +539,14 @@ Servidor SMTP lento o saturado. Bajar `Sending:MaxPerMinute`; revisar `mail_send
 
 | Fecha | Deuda | Motivo | Salida |
 |---|---|---|---|
+| 2026-12-15 | Preparado para varias instancias (sin activar): límite de envío global en SQL, adjuntos en carpeta compartida, retención con candado SQL y `ReverseProxy` | Con un solo nodo todo se comporta igual; el balanceador y la carpeta compartida son infraestructura | Activar siguiendo [despliegue](despliegue.md) §9 |
+| 2026-12-15 | `/health/ready` y `/metrics` se restringen por IP (`Monitoring:AllowedNetworks`), no por autenticación | Prometheus no manda API key y Kestrel atiende directo | Si se agrega un proxy inverso, configurar `ForwardedHeaders` |
+| 2026-12-15 | Solo HTTP interno (puerto `5080`), sin certificado ni TLS | El servicio es interno: nunca se publica ni sale a internet | La API key y el contenido de los correos viajan sin cifrar en la red interna; si cambia el alcance, volver a HTTPS |
 | 2026-12-11 | `OpenTelemetry.Exporter.Prometheus.AspNetCore` en versión prerelease (`1.21.0-beta.1`) | No existe versión estable | Cambiar a la estable cuando salga (ADR 0005) |
 | 2026-12-14 | El contrato se publica en `/scalar` (Scalar), el estándar dice `/swagger` | .NET 10 trae OpenAPI nativo; Scalar es la interfaz elegida | Desviación menor; actualizar el estándar o aceptarla |
 | 2026-12-14 | Búsqueda por `metadata` sin índice (`JSON_VALUE` sobre `nvarchar(max)`) | Acotada por `SourceApp`, rango de fechas (30 días por defecto) e índice `IX_EmailMessage_SourceApp_CreatedAt` | Columna calculada indexada si hace falta |
 | 2026-12-14 | Envío "al menos una vez": si el proceso cae después de que el SMTP aceptó y antes de guardar, el correo vuelve a `Queued` como huérfano y se reenvía | El envío SMTP y el guardado en BD no son atómicos | Aceptado; evaluar un identificador de mensaje para que el destinatario deduplique |
+| 2026-12-15 | Adjuntos guardados por csd-mail (base64/multipart en `Attachments:Path`) y reportes por `renderId` | csd-docs aún no existe | Adjuntos por referencia `fileId` a csd-docs, base64 solo para pequeños; se eliminan `renderId` y multipart ([ADR 0006](adr/0006-adjuntos-por-referencia-csd-docs.md), csd-mail 1.2) |
 | 2026-12-14 | Los reportes salen de un stub en carpeta local (una subcarpeta por `SourceApp`), no de `csd-reports` | `csd-reports` aún no existe | La implementación real de `IReportFileSource` contra `csd-reports`, que valide la pertenencia |
 | 2026-12-14 | `IReportFileSource` es un stub de carpeta (`FolderReportFileSource`) | `csd-reports` aún no existe | Implementación HTTP cuando exista el servicio |
 | 2026-12-14 | La firma se codifica como HTML (`MailConfig` la insertaba sin codificar) | Seguridad | Aceptado |
@@ -543,5 +557,7 @@ Servidor SMTP lento o saturado. Bajar `Sending:MaxPerMinute`; revisar `mail_send
 
 | Versión | Fecha | Cambio | ¿Rompe? |
 |---|---|---|---|
+| 1.1.0 | 2026-12-15 | Preparado para varias instancias: `Sending:MaxPerMinute` global (contado en SQL), check `storage` en `/health/ready`, candado de retención, `ReverseProxy:KnownProxies`/`KnownNetworks`; índice `IX_EmailAttempt_StartedAt` (script `database/mail/005`) | No |
+| 1.0.0 | 2026-12-15 | Despliegue: secretos `dpapi:`, `Monitoring:AllowedNetworks`, pipeline, scripts y dashboard (`deploy/`, [despliegue](despliegue.md)) | No |
 | 0.1.0 | 2026-12-15 | Guía de integración para consumidores (§3.1); no hay paquete cliente | No |
 | 0.1.0 | 2026-12-14 | `/health/ready` y `/metrics`; job diario de retención; `POST /v1/emails/{id}/retry` responde 409 `EMAIL_PURGED` si el contenido ya se borró | No |

@@ -1,4 +1,4 @@
-using Mail.Api.Data;
+﻿using Mail.Api.Data;
 using System.Diagnostics.Metrics;
 using Mail.Api.Domain;
 using Mail.Api.Observability;
@@ -373,6 +373,104 @@ public sealed class EmailDispatcherTests(LocalDbFixture db) : IDisposable
         Assert.NotEqual(normalOld, claimed[0]);
     }
 
+    [Fact]
+    public async Task ClaimBatch_LimiteGlobal_DescuentaIntentosRecientes()
+    {
+        await using var own = await OwnDbAsync();
+        Assert.SkipUnless(own.Available, Skip);
+        await SeedQueuedAsync(own, 10);
+        await SeedAttemptsAsync(own, 3, DateTime.UtcNow);
+        await using var context = NewContext(own);
+
+        var claimed = await NewDispatcher(context, new FakeSmtpSender(), batchSize: 20, maxPerMinute: 5).ClaimBatchAsync(TestContext.Current.CancellationToken);
+
+        Assert.Equal(2, claimed.Count);
+    }
+
+    [Fact]
+    public async Task ClaimBatch_LimiteGlobal_SendingMasIntentosAgotanElCupo()
+    {
+        await using var own = await OwnDbAsync();
+        Assert.SkipUnless(own.Available, Skip);
+        await SeedQueuedAsync(own, 10);
+        await SeedAsync(own, status: EmailStatus.Sending);
+        await SeedAsync(own, status: EmailStatus.Sending);
+        await SeedAttemptsAsync(own, 3, DateTime.UtcNow);
+        await using var context = NewContext(own);
+
+        var claimed = await NewDispatcher(context, new FakeSmtpSender(), batchSize: 20, maxPerMinute: 5).ClaimBatchAsync(TestContext.Current.CancellationToken);
+
+        Assert.Empty(claimed);
+    }
+
+    [Fact]
+    public async Task ClaimBatch_LimiteGlobal_IntentosViejosNoCuentan()
+    {
+        await using var own = await OwnDbAsync();
+        Assert.SkipUnless(own.Available, Skip);
+        await SeedQueuedAsync(own, 10);
+        await SeedAttemptsAsync(own, 3, DateTime.UtcNow.AddSeconds(-90));
+        await using var context = NewContext(own);
+
+        var claimed = await NewDispatcher(context, new FakeSmtpSender(), batchSize: 20, maxPerMinute: 5).ClaimBatchAsync(TestContext.Current.CancellationToken);
+
+        Assert.Equal(5, claimed.Count);
+    }
+
+    [Fact]
+    public async Task ClaimBatch_LimiteGlobal_DosDispatchersEnParalelo_ReclamanExactamenteElLimite()
+    {
+        await using var own = await OwnDbAsync();
+        Assert.SkipUnless(own.Available, Skip);
+        await SeedQueuedAsync(own, 10);
+        await using var first = NewContext(own);
+        await using var second = NewContext(own);
+        var one = NewDispatcher(first, new FakeSmtpSender(), batchSize: 20, maxPerMinute: 5);
+        var two = NewDispatcher(second, new FakeSmtpSender(), batchSize: 20, maxPerMinute: 5);
+
+        var results = await Task.WhenAll(
+            Task.Run(() => one.ClaimBatchAsync(TestContext.Current.CancellationToken), TestContext.Current.CancellationToken),
+            Task.Run(() => two.ClaimBatchAsync(TestContext.Current.CancellationToken), TestContext.Current.CancellationToken));
+
+        var all = results[0].Concat(results[1]).ToList();
+        Assert.Equal(5, all.Count);
+        Assert.Equal(5, all.Distinct().Count());
+    }
+
+    [Fact]
+    public async Task ClaimBatch_SinLimite_ReclamaHastaBatchSize()
+    {
+        await using var own = await OwnDbAsync();
+        Assert.SkipUnless(own.Available, Skip);
+        await SeedQueuedAsync(own, 10);
+        await SeedAttemptsAsync(own, 3, DateTime.UtcNow);
+        await using var context = NewContext(own);
+
+        var claimed = await NewDispatcher(context, new FakeSmtpSender(), batchSize: 8, maxPerMinute: 0).ClaimBatchAsync(TestContext.Current.CancellationToken);
+
+        Assert.Equal(8, claimed.Count);
+    }
+
+    private async Task SeedQueuedAsync(LocalDbFixture fixture, int count)
+    {
+        for (var i = 0; i < count; i++)
+        {
+            await SeedAsync(fixture, status: EmailStatus.Queued, nextAttemptAt: DateTime.UtcNow.AddMinutes(-1));
+        }
+    }
+
+    private async Task SeedAttemptsAsync(LocalDbFixture fixture, int count, DateTime startedAt)
+    {
+        var emailId = await SeedAsync(fixture, status: EmailStatus.Sent);
+        await using var context = NewContext(fixture);
+        for (var i = 0; i < count; i++)
+        {
+            context.Set<EmailAttempt>().Add(new EmailAttempt { EmailId = emailId, StartedAt = startedAt, Result = AttemptResult.Sent });
+        }
+
+        await context.SaveChangesAsync(TestContext.Current.CancellationToken);
+    }
+
     private static async Task<LocalDbFixture> OwnDbAsync()
     {
         var own = new LocalDbFixture();
@@ -385,13 +483,13 @@ public sealed class EmailDispatcherTests(LocalDbFixture db) : IDisposable
             .UseSqlServer((fixture ?? db).ConnectionString, sql => sql.MigrationsHistoryTable("__EFMigrationsHistory", "mail"))
             .Options);
 
-    private EmailDispatcher NewDispatcher(MailDbContext context, FakeSmtpSender sender, string redirectTo = "", int batchSize = 20, MailMetrics? metrics = null) => new(
+    private EmailDispatcher NewDispatcher(MailDbContext context, FakeSmtpSender sender, string redirectTo = "", int batchSize = 20, MailMetrics? metrics = null, int maxPerMinute = 0) => new(
         context,
         sender,
         new MimeMessageFactory(new DiskAttachmentStore(Options.Create(new AttachmentsOptions { Path = folder })), reports, Options.Create(new LayoutOptions())),
-        new SendThrottle(Options.Create(new SendingOptions { MaxPerMinute = 0 })),
+        new SendThrottle(Options.Create(new SendingOptions { MaxPerMinute = maxPerMinute })),
         Options.Create(new SmtpOptions { FromAddress = "noreply@dominio.com", FromName = "Correo" }),
-        Options.Create(new SendingOptions { BatchSize = batchSize, OrphanMinutes = 10 }),
+        Options.Create(new SendingOptions { BatchSize = batchSize, OrphanMinutes = 10, MaxPerMinute = maxPerMinute }),
         Options.Create(new TestModeOptions { RedirectTo = redirectTo }),
         new TestEnvironment(),
         time,

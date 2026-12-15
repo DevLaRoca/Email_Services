@@ -25,8 +25,21 @@ public sealed partial class EmailDispatcher(
     ILogger<EmailDispatcher> logger)
 {
     private const string ClaimSql = """
+        DECLARE @lock int;
+        EXEC @lock = sp_getapplock @Resource = N'csd-mail:claim', @LockMode = N'Exclusive', @LockOwner = N'Transaction', @LockTimeout = 10000;
+        IF @lock < 0 THROW 51000, N'No se obtuvo el candado de reclamo', 1;
+
+        DECLARE @take int = @batch;
+        IF @max > 0
+        BEGIN
+            DECLARE @used int =
+                  (SELECT COUNT(*) FROM mail.EmailMessage WHERE Status = 'Sending')
+                + (SELECT COUNT(*) FROM mail.EmailAttempt WHERE StartedAt >= DATEADD(SECOND, -60, SYSUTCDATETIME()));
+            SET @take = CASE WHEN @max - @used < 0 THEN 0 WHEN @max - @used < @batch THEN @max - @used ELSE @batch END;
+        END;
+
         WITH next AS (
-            SELECT TOP (@batch) EmailId, Status, SendingStartedAt, Attempts
+            SELECT TOP (@take) EmailId, Status, SendingStartedAt, Attempts
             FROM mail.EmailMessage WITH (UPDLOCK, READPAST, ROWLOCK)
             WHERE Status = 'Queued' AND NextAttemptAt <= SYSUTCDATETIME()
             ORDER BY Priority, NextAttemptAt)
@@ -50,9 +63,17 @@ public sealed partial class EmailDispatcher(
         return count;
     }
 
-    public async Task<IReadOnlyList<Guid>> ClaimBatchAsync(CancellationToken ct) =>
-        await db.Database.SqlQueryRaw<Guid>(ClaimSql, new SqlParameter("batch", sendingOptions.Value.BatchSize))
+    public async Task<IReadOnlyList<Guid>> ClaimBatchAsync(CancellationToken ct)
+    {
+        await using var transaction = await db.Database.BeginTransactionAsync(ct).ConfigureAwait(false);
+        var ids = await db.Database.SqlQueryRaw<Guid>(
+                ClaimSql,
+                new SqlParameter("batch", sendingOptions.Value.BatchSize),
+                new SqlParameter("max", sendingOptions.Value.MaxPerMinute))
             .ToListAsync(ct).ConfigureAwait(false);
+        await transaction.CommitAsync(ct).ConfigureAwait(false);
+        return ids;
+    }
 
     public async Task ProcessAsync(Guid emailId, CancellationToken ct)
     {

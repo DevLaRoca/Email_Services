@@ -15,7 +15,7 @@
 | `Mail.Test` | Tests de integración en memoria con `WebApplicationFactory<Program>` |
 
 ## Convenciones
-- Endpoints de salud: `/health/live` (proceso vivo); `/health/ready` (base de datos, SMTP y cola) y `/metrics` (Prometheus), ambos anónimos.
+- Endpoints de salud: `/health/live` (proceso vivo); `/health/ready` (base de datos, SMTP y cola) y `/metrics` (Prometheus), ambos anónimos pero restringidos por IP con `Monitoring:AllowedNetworks` (404 al resto; vacía = sin restricción en Development, solo loopback en otro ambiente).
 - `Program` es `partial` para que lo use `WebApplicationFactory`.
 - Todo servicio cumple `docs/estandar-servicio.md`; las desviaciones van en "Deuda conocida".
 - Los consumidores llaman a `/v1/emails` directo con su `HttpClient`; no hay paquete cliente (ADR 0005, decisión 5; guía en `docs/servicio-correo.md` §3.1).
@@ -28,16 +28,19 @@
 En `Mail.Api/`:
 - `Domain/` entidades.
 - `Data/` EF (`MailDbContext`, configuraciones, migraciones) y stores (`ApiClientStore`).
-- `Http/` middleware (correlación, SourceApp) y errores (problem+json, `ErrorCodes`).
+- `Http/` middleware (correlación, SourceApp), `ReverseProxySetup` (`ForwardedHeaders` con `ReverseProxy:KnownProxies`/`KnownNetworks`) y errores (problem+json, `ErrorCodes`).
 - `Security/` autenticación por API key y políticas `send` / `admin`.
 - `Logging/` configuración de Serilog.
 - `Controllers/` endpoints `/v1` (solo traducen HTTP a servicio; `EmailsController` → `/v1/emails`).
 - `Emails/` casos de uso de correo (`IEmailService`/`EmailService`), `RecipientMerger`, `TemplateRenderer`, `EmailCodes` y contratos de `/v1/emails` en `Emails/Contracts/`. No usa tipos MVC. De `Observability/` solo usa `MailMetrics`.
 - Errores esperados (validación, 403, 409): el servicio lanza `Http/MailApiException` (status + `code`) y `Http/MailApiExceptionHandler` la convierte en problem+json. Es la convención del proyecto en lugar de un tipo resultado; no se registra como error.
 - `Storage/` almacenamiento de adjuntos subidos (`IAttachmentStore`, `DiskAttachmentStore`) y origen de reportes (`IReportFileSource`; stub `FolderReportFileSource` hasta `csd-reports`).
-- `Observability/` métricas (`MailMetrics`), checks de `/health/ready` y refresco de la foto de la cola. Usa `Data/`, `Domain/` y `Sending/` (solo `ISmtpProbe`, `SmtpOptions`, `SmtpErrorClassifier` y `SendCodes`); no usa `Emails/`, `Controllers/` ni `Http/`. `/health/ready` es anónimo: los errores salen con texto fijo y el detalle va al log.
+- `Configuration/` secretos cifrados con DPAPI (`DpapiSecrets`: valores `dpapi:` se descifran al arrancar). Solo usa `Microsoft.Extensions.Configuration`.
+- `Observability/` métricas (`MailMetrics`), checks de `/health/ready` y refresco de la foto de la cola. Usa `Data/`, `Domain/`, `Storage/` (solo `IAttachmentStore.RootPath`, para el check `storage`) y `Sending/` (solo `ISmtpProbe`, `SmtpOptions`, `SmtpErrorClassifier` y `SendCodes`); no usa `Emails/`, `Controllers/` ni `Http/`. `/health/ready` es anónimo: los errores salen con texto fijo y el detalle va al log.
 - Dependencia permitida hacia `Observability/`: `Emails/` y `Sending/` solo usan `MailMetrics` para registrar contadores; nada más de esa carpeta. El ciclo `Sending/` ↔ `Observability/` (métricas en un sentido, `ISmtpProbe` en el otro) es aceptado: son carpetas del mismo proyecto.
-- `Retention/` job diario de limpieza (`RetentionJob`, `RetentionWorker`): cuerpos y adjuntos a 30 días, registros a 1 año y archivos huérfanos. Usa `Data/`, `Domain/` y `Storage/`; la carpeta de adjuntos la toma de `IAttachmentStore.RootPath`, nunca la resuelve por su cuenta.
+- `Retention/` job diario de limpieza (`RetentionJob`, `RetentionWorker`): cuerpos y adjuntos a 30 días, registros a 1 año y archivos huérfanos. Usa `Data/`, `Domain/` y `Storage/`; `RetentionLock` es el candado SQL (`sp_getapplock`) que deja correr la retención en una sola instancia a la vez; la carpeta de adjuntos la toma de `IAttachmentStore.RootPath`, nunca la resuelve por su cuenta.
 - `Sending/` worker y envío SMTP (`EmailWorker`, `EmailDispatcher`, `MailKitSmtpSender`, reintentos, modo prueba). Usa `Data/`, `Domain/`, `Storage/` y `MailMetrics` de `Observability/`; no usa `Emails/`, `Controllers/` ni `Http/`. El worker solo arranca con `Smtp:Host` configurado.
 
 Tests con BD: LocalDB vía `LocalDbFixture` (colección `db`, base `MailTest_{guid}`; sin LocalDB se omiten con `Assert.SkipUnless`) y `DbApiFactory` (con `RunWorker = true` arranca el `EmailWorker` real para probar el flujo completo). SMTP falso en proceso: `MiniSmtpServer` (captura los mensajes recibidos).
+
+Fuera de `Mail.Api/`: `deploy/` (scripts PowerShell de publicación, vuelta atrás, instalación del servicio y cifrado de secretos; plantilla de configuración de Producción; ejemplo de scrape de Prometheus y dashboard de Grafana en `deploy/grafana/`), `azure-pipelines.yml` (Build + Pruebas) y `docs/despliegue.md` (procedimiento). `MonitoringAccess` (en `Observability/`) no usa `Emails/`, `Controllers/` ni `Http/`.

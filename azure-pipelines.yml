@@ -1,0 +1,98 @@
+trigger: none
+pr: none
+
+parameters:
+  - name: buildPool
+    type: string
+    default: rhroulette-build
+  - name: buildAgent
+    type: string
+    default: CTOSCANO-LAP
+  - name: deployPool
+    type: string
+    default: modulos-datainsight
+  - name: deployAgent
+    type: string
+    default: WAP-LR2
+
+stages:
+  - stage: Build
+    displayName: Build
+    jobs:
+      - job: Build
+        pool:
+          name: ${{ parameters.buildPool }}
+          demands:
+            - Agent.Name -equals ${{ parameters.buildAgent }}
+        steps:
+          - checkout: self
+          - powershell: |
+              $xml = [xml](Get-Content Directory.Build.props -Raw)
+              $prefix = ($xml.Project.PropertyGroup.VersionPrefix | Where-Object { $_ } | Select-Object -First 1).Trim()
+              $version = "$prefix-b$(Build.BuildId)"
+              Write-Host "Version: $version"
+              Write-Host "##vso[task.setvariable variable=version;isOutput=true]$version"
+              Write-Host "##vso[task.setvariable variable=version]$version"
+            name: setVersion
+            displayName: Calcular versión
+          - powershell: dotnet build Mail.Services.slnx -c Release
+            displayName: Compilar
+          - powershell: |
+              $ErrorActionPreference = 'Continue'
+              sqllocaldb info MSSQLLocalDB *> $null
+              if ($LASTEXITCODE -ne 0) {
+                sqllocaldb create MSSQLLocalDB -s *> $null
+                sqllocaldb info MSSQLLocalDB *> $null
+              }
+              if ($LASTEXITCODE -ne 0) {
+                Write-Host "##vso[task.logissue type=error]LocalDB no disponible para la cuenta del agente"
+                exit 1
+              }
+            displayName: Verificar LocalDB
+          - powershell: dotnet test --project Mail.Test/Mail.Test.csproj -c Release --no-build
+            displayName: Pruebas
+          - powershell: dotnet publish Mail.Api/Mail.Api.csproj -c Release -r win-x64 --self-contained true -o $(Agent.TempDirectory)/csd-mail-app
+            displayName: Publicar
+          - powershell: |
+              New-Item -ItemType Directory -Force -Path "$(Build.ArtifactStagingDirectory)/scripts" | Out-Null
+              Copy-Item deploy/*.ps1 "$(Build.ArtifactStagingDirectory)/scripts"
+            displayName: Copiar scripts
+          - task: ArchiveFiles@2
+            displayName: Comprimir
+            inputs:
+              rootFolderOrFile: $(Agent.TempDirectory)/csd-mail-app
+              includeRootFolder: false
+              archiveType: zip
+              archiveFile: $(Build.ArtifactStagingDirectory)/package/csd-mail-$(setVersion.version).zip
+          - task: PublishPipelineArtifact@1
+            displayName: Publicar artefacto
+            inputs:
+              targetPath: $(Build.ArtifactStagingDirectory)
+              artifact: csd-mail
+              publishLocation: pipeline
+            # El artefacto contiene package/csd-mail-<versión>.zip y scripts/
+
+  - stage: Pruebas
+    displayName: Pruebas
+    dependsOn: Build
+    variables:
+      version: $[ stageDependencies.Build.Build.outputs['setVersion.version'] ]
+    jobs:
+      - deployment: Desplegar
+        displayName: Desplegar en pruebas
+        environment: csd-mail-pruebas
+        pool:
+          name: ${{ parameters.deployPool }}
+          demands:
+            - Agent.Name -equals ${{ parameters.deployAgent }}
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+                - download: current
+                  artifact: csd-mail
+                - powershell: >
+                    & "$(Pipeline.Workspace)/csd-mail/scripts/deploy.ps1"
+                    -Package "$(Pipeline.Workspace)/csd-mail/package/csd-mail-$(version).zip"
+                    -Version "$(version)" -Root "D:\csd-mail" -ServiceName "csd-mail"
+                  displayName: Desplegar
