@@ -5,6 +5,7 @@
 - **Decide:** Carlos Toscano (ES-10)
 - **Revisión:** 2026-12-11 — decisión 3 cambiada de base propia `CSD_Mail` a esquema `mail` dentro de
   la base DataInsight existente (pedido del equipo: no crear otra base). Aún no había nada construido.
+- **Revisión:** 2026-12-15 — decisión 5 agregada: sin paquete cliente (ES-7).
 
 ## Contexto
 
@@ -42,6 +43,13 @@ bloqueaban el modelo de datos (Fase 1), las plantillas y adjuntos (Fase 5) y la 
 4. **Adjuntos subidos (base64 / multipart):** en **disco**, detrás de la interfaz `IAttachmentStore`
    (guardar / leer / borrar por id), con carpeta configurable `Attachments:Path`. Destino futuro:
    microservicio de archivos, como otra implementación de la misma interfaz.
+5. **Sin paquete cliente (2026-12-15, ES-7):** no se publica `Mail.Client`. El consumidor manda el
+   correo a `POST /v1/emails` con su propio `HttpClient` y le basta con saber que el servicio lo
+   **recibió** (`202`/`200`) o lo **rechazó** (`4xx`). Enviar, reintentar contra el SMTP y
+   diagnosticar fallos es responsabilidad exclusiva del servicio (historial, logs, métricas, salud).
+   El consumidor no reintenta, no espera el envío y no tiene plan B local. La guía está en
+   `servicio-correo.md` §3.1. Es una excepción al estándar §6 solo para `csd-mail`; `csd-reports` se
+   decide cuando se construya.
 
 ## Alternativas consideradas
 
@@ -51,6 +59,7 @@ bloqueaban el modelo de datos (Fase 1), las plantillas y adjuntos (Fase 5) y la 
 | 2 | Reutilizar `dbo.TemplateMail` tal cual | Cuerpo de 200 caracteres, sin clave de texto, `varchar`, y ata el servicio al esquema `dbo` de otra aplicación |
 | 2 | Scriban | Bucles y condiciones que nadie pide hoy; más superficie. Se reevalúa si aparece una plantilla con listas |
 | 3 | Base propia `CSD_Mail` | Elegida al principio y descartada: el equipo no quiere administrar otra base (alta en cada servidor, respaldos, permisos) |
+| 5 | Cliente NuGet con reintentos, circuit breaker y `SendAndWaitAsync` (estándar §6) | Reintroduce una librería de correo compartida en cada proyecto y mantiene el modelo síncrono de `MailResult`: el consumidor esperaría el resultado del SMTP, que es justo lo que el servicio asíncrono quita de en medio |
 | 4 | Adjuntos en BD (`varbinary(max)`) | El equipo ya guarda adjuntos en disco y apunta a un servicio de archivos; la interfaz permite cambiar sin tocar API ni worker |
 
 ## Consecuencias
@@ -69,6 +78,9 @@ se puede cambiar por el servicio de archivos sin tocar el resto.
 - El exporter es **prerelease**: se registra como deuda conocida hasta que salga estable.
 - Adjuntos en disco: ruta por entorno, permisos de escritura para la cuenta del servicio y limpieza
   de archivos huérfanos en el job de retención; el respaldo de esa carpeta va aparte del de la BD.
+
+- Sin paquete cliente, cada consumidor escribe su llamada HTTP (timeout, headers, lectura de respuestas). La guía de `servicio-correo.md` §3.1 trae un ejemplo para `net10.0` y otro para `net48`.
+- Se desvía del estándar §6 (se anota en la deuda conocida del servicio).
 
 **Hay que vigilar:**
 - Que el script de migración de plantillas (Fase 11) sea repetible y que DataInsight deje de escribir

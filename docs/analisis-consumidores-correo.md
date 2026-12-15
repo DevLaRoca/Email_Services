@@ -3,6 +3,10 @@
 Fecha: 2026-12-11 · Contexto: ES-10 · Alcance: solo el envío de correo (no se revisó el resto de cada
 proyecto).
 
+> **Actualizado 2026-12-15:** sin `Mail.Client`. Los consumidores llaman a la API directo y no esperan
+> el resultado del SMTP (ADR 0005, decisión 5; guía en `servicio-correo.md` §3.1). Lo que en §6 y §7
+> depende del paquete o del adaptador en ConfigServices está tachado y se conserva como historia.
+
 Repos revisados: `ConfigServices` (librería), `Tareas_Programadas`, `PortalClientes/BACKEND`
 (CustomerPortalAPI + `Shared.Infraestructure`), `CSDPortal`. Además se inventariaron las llamadas en
 `Modulo_Reportes`, `CSD_Purchasing`, `Modulo_IT`, `CSD_Crm` y `Modulo_Administracion`, que también
@@ -114,23 +118,23 @@ En los módulos aparecen además envoltorios locales con otras formas (`SendEmai
 | 6 | Remitente por aplicación | `ApiClient` con `FromAddress` / `FromName` por defecto; el pedido no puede usar un remitente fuera de una lista permitida | Fase 1, 2 |
 | 7 | Correos con contraseñas | `sensitive: true`: el cuerpo no se loguea, no se devuelve en `GET` y se borra al quedar `Sent`. Recomendar a los consumidores cambiar a enlaces de un solo uso (deuda de ellos) | Fase 1, 3, 6 |
 | 8 | Modo prueba de Tareas | Llevar al servicio el comportamiento completo: redirigir To, **vaciar CC/BCC**, prefijo `[PRUEBA]` en el asunto, máximo de destinatarios | Fase 4 |
-| 9 | `bool` / `MailResult` inmediato | El servicio responde `202` (encolado). El cliente ofrece `SendAsync` (devuelve el id) y `SendAndWaitAsync(timeout)` (consulta el estado) para quien necesite el resultado real. `MailErrorType` ↔ `lastError.code`: `NoRecipients`→`EMAIL_NO_VALID_RECIPIENTS`, `FailedRecipients`→`PartiallySent`/`SMTP_REJECTED`, `Timeout`→`SMTP_TIMEOUT`, `SmtpError`→`SMTP_ERROR`, `InvalidConfiguration`→`SMTP_CONFIG` | Fase 3, 7 |
+| 9 | `bool` / `MailResult` inmediato | El servicio responde `202` (encolado). ~~El cliente ofrece `SendAsync` (devuelve el id) y `SendAndWaitAsync(timeout)` (consulta el estado) para quien necesite el resultado real. `MailErrorType` ↔ `lastError.code`: `NoRecipients`→`EMAIL_NO_VALID_RECIPIENTS`, `FailedRecipients`→`PartiallySent`/`SMTP_REJECTED`, `Timeout`→`SMTP_TIMEOUT`, `SmtpError`→`SMTP_ERROR`, `InvalidConfiguration`→`SMTP_CONFIG`~~ El consumidor solo necesita saber que el servicio recibió el correo; el motivo de un fallo se ve en el servicio (`lastError.code`) | Fase 3, 7 |
 | 10 | `srv` (código de entorno) y key compartida | Desaparecen: cada entorno tiene su instancia de `csd-mail` y cada aplicación su propia API key | Fase 2, 9 |
 | 11 | Pantallas de administración (plantillas y cuenta SMTP) | API de administración `/v1/admin/templates` (CRUD) con un permiso distinto al de envío, para que DataInsight siga siendo la pantalla. Cuenta SMTP: **fuera de la API** (configuración protegida del servidor); la pantalla "Cuentas de Correo" pasa a mostrar solo estado (host, puerto, salud) | Nueva fase |
 | 12 | Migración de datos | Script que copia `dbo.TemplateMail` → `mail.EmailTemplate` (genera `Key` desde `Description`, guarda `LegacyTemplateId`) | Nueva fase |
 
 ## 7. Ruta de transición recomendada
 
-1. **`Mail.Client`** (net48 + net10) con la API moderna (`SendAsync`, `SendAndWaitAsync`,
-   `GetStatusAsync`).
-2. **ConfigServices**: `MailService` mantiene sus firmas y, detrás de un interruptor de configuración
+1. ~~**`Mail.Client`** (net48 + net10) con la API moderna (`SendAsync`, `SendAndWaitAsync`,
+   `GetStatusAsync`).~~ Reemplazado por la guía de integración (`servicio-correo.md` §3.1).
+2. ~~**ConfigServices**: `MailService` mantiene sus firmas y, detrás de un interruptor de configuración
    (`Mail:UseService`), llama a `Mail.Client` en vez de a SMTP. `SendEmail` devuelve `true` cuando el
    correo queda **encolado**; `SendEmailDetailed` usa `SendAndWaitAsync` para conservar el detalle.
    → los 7 consumidores del camino A migran actualizando el NuGet, uno por uno y con vuelta atrás
-   (apagar el interruptor).
+   (apagar el interruptor).~~ Se replantea en ES-13: los consumidores llaman a la API directo.
 3. **Tareas_Programadas**: además del NuGet, quitar `TestMode` propio (lo hace el servicio) y
    reemplazar `SetSendDate` por `Idempotency-Key` `{taskCode}:{periodo}:{destinatario}`.
-4. **PortalClientes**: nueva implementación de `IEmailService` que usa `Mail.Client` (una clase +
+4. **PortalClientes**: nueva implementación de `IEmailService` que llama directo a `/v1/emails` (una clase +
    registro en DI). El diseño NEXO puede quedarse en el portal o pasar a un `layout` del servicio.
 5. **DataInsight (CSDPortal)**: `TemplateMailsController` y pantallas de plantillas contra `/v1/admin/templates`; pantalla de
    cuenta SMTP en solo lectura.

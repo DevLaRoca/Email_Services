@@ -32,7 +32,7 @@ Ambiente de desarrollo disponible: LocalDB, `sqlcmd`, Docker.
 
 **Decisiones de base tomadas:**
 
-- Nombres sin prefijo `Csd` (la empresa ya no lo usa): `Mail.Api`, `Mail.Test`, `Mail.Client`.
+- Nombres sin prefijo `Csd` (la empresa ya no lo usa): `Mail.Api`, `Mail.Test` (`Mail.Client` ya no se construye: ADR 0005, decisión 5).
 - Un solo proceso .NET 10: API (Controllers) + worker (`BackgroundService`), hospedado como
   servicio de Windows.
 - EF Core para modelo y migraciones; SQL directo con `UPDLOCK, READPAST` para tomar lotes de la cola.
@@ -135,16 +135,11 @@ Ambiente de desarrollo disponible: LocalDB, `sqlcmd`, Docker.
 3. Job diario de retención: cuerpo y adjuntos a los 30 días; registros completos a 1 año. Correos
    `sensitive`: cuerpo borrado al quedar `Sent` (A#7).
 
-## Fase 7 — Cliente NuGet `Mail.Client` ⬜
+## Fase 7 — Guía de integración para consumidores ⬜
 
-1. Proyecto con `<TargetFrameworks>net48;net10.0</TargetFrameworks>` y
-   `Microsoft.NETFramework.ReferenceAssemblies` para compilar `net48`.
-2. Timeout 10 s; 3 reintentos (1 s, 3 s, 9 s) solo ante 5xx / 429 / timeout; circuit breaker
-   (5 fallos → 30 s abierto). Polly v8 o handler propio.
-3. Propaga `X-Correlation-Id`; `Idempotency-Key` obligatoria en `SendAsync`.
-4. `SendAsync` (devuelve id), `GetStatusAsync`, y `SendAndWaitAsync(timeout)` para quien necesite el
-   resultado real (equivalente a `MailResult`). Mapeo `MailErrorType` ↔ `lastError.code` (A#9).
-5. Separación de destinatarios por `;` con las mismas reglas que `MailAddressParser`.
+Sin paquete cliente (ADR 0005, decisión 5): el consumidor manda el correo a `POST /v1/emails` y le
+basta con que el servicio lo reciba. La guía (respuestas, ejemplos `net48` y `net10.0`, qué no hacer)
+está en `servicio-correo.md` §3.1.
 
 ## Fase 8 — Pruebas ⬜
 
@@ -185,12 +180,16 @@ DataInsight (`CSDPortal`) sigue siendo la pantalla de administración, pero cont
 
 Ruta del [análisis §7](analisis-consumidores-correo.md#7-ruta-de-transición-recomendada).
 
-1. **ConfigServices**: `MailService` conserva sus firmas y, con `Mail:UseService = true`, llama a
+> **Se replantea en ES-13:** sin `Mail.Client` (ADR 0005, decisión 5), los consumidores llaman a la API
+> directo según la guía de `servicio-correo.md` §3.1. Los pasos 1 y 3 de abajo asumen el paquete y el
+> adaptador en ConfigServices; se conservan como historia hasta ese issue.
+
+1. ~~**ConfigServices**: `MailService` conserva sus firmas y, con `Mail:UseService = true`, llama a
    `Mail.Client`. `SendEmail` → `true` al quedar encolado; `SendEmailDetailed` → `SendAndWaitAsync`.
-   Con el interruptor apagado sigue el SMTP actual (vuelta atrás).
+   Con el interruptor apagado sigue el SMTP actual (vuelta atrás).~~
 2. **Tareas_Programadas**: NuGet nuevo; quitar `TestMode` propio; `Idempotency-Key`
    `{taskCode}:{periodo}:{destinatario}` en lugar de `SetSendDate`.
-3. **PortalClientes**: implementación de `IEmailService` con `Mail.Client`; correos con contraseña
+3. **PortalClientes**: implementación de `IEmailService` que llama directo a `/v1/emails`; correos con contraseña
    con `sensitive: true` (o cambiar a enlace de restablecimiento).
 4. **DataInsight (CSDPortal)**: `TemplateMailsController` contra `/v1/admin/templates`; "Cuentas de
    Correo" en solo lectura.

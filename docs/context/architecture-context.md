@@ -18,6 +18,7 @@
 - Endpoints de salud: `/health/live` (proceso vivo); `/health/ready` (base de datos, SMTP y cola) y `/metrics` (Prometheus), ambos anónimos.
 - `Program` es `partial` para que lo use `WebApplicationFactory`.
 - Todo servicio cumple `docs/estandar-servicio.md`; las desviaciones van en "Deuda conocida".
+- Los consumidores llaman a `/v1/emails` directo con su `HttpClient`; no hay paquete cliente (ADR 0005, decisión 5; guía en `docs/servicio-correo.md` §3.1).
 
 ## Decisiones (ADR)
 - 0001 Correo y reportes como servicios HTTP · 0002 Correo asíncrono con outbox ·

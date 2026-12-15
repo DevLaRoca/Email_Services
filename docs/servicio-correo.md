@@ -21,6 +21,7 @@ Uso actual y transición: [análisis de consumidores](analisis-consumidores-corr
 - Generar reportes.
 - Marketing masivo (campañas, bajas, tracking de aperturas). Si aparece esa necesidad, se evalúa
   un proveedor externo.
+- Ofrecer un paquete cliente: no hay paquete NuGet; los consumidores llaman a la API directo (§3.1).
 
 ## 2. Consumidores
 
@@ -29,14 +30,14 @@ Consumidores previstos (hoy envían por SMTP directo; ver [análisis](analisis-c
 
 | Aplicación | Uso | Vía de migración | Desde |
 |---|---|---|---|
-| Tareas_Programadas (`csd-scheduler`) | reportes masivos con PDF, resúmenes HTML, avisos de errores | NuGet ConfigServices + idempotencia; quitar `TestMode` propio | — |
-| DataInsight (`CSDPortal`) | notificaciones de cuenta; **administra plantillas** | NuGet ConfigServices; pantallas contra `/v1/admin/*` | — |
-| PortalClientes (CustomerPortalAPI) | bienvenida, bloqueos, recuperación de contraseña | adaptador de `IEmailService` con `Mail.Client` | — |
-| Modulo_Reportes | CRM (reclamos, incidentes, leads con ZIP de evidencias), tickets | NuGet ConfigServices | — |
-| CSD_Purchasing | autorizaciones de compra | NuGet ConfigServices | — |
-| Modulo_IT | tickets | NuGet ConfigServices | — |
-| CSD_Crm | notificaciones CRM | NuGet ConfigServices | — |
-| Modulo_Administracion | verificación de datos de empleados | NuGet ConfigServices | — |
+| Tareas_Programadas (`csd-scheduler`) | reportes masivos con PDF, resúmenes HTML, avisos de errores | llamada directa a `/v1/emails` + idempotencia; quitar `TestMode` propio | — |
+| DataInsight (`CSDPortal`) | notificaciones de cuenta; **administra plantillas** | llamada directa a `/v1/emails`; pantallas contra `/v1/admin/*` | — |
+| PortalClientes (CustomerPortalAPI) | bienvenida, bloqueos, recuperación de contraseña | adaptador de `IEmailService` que llama directo a `/v1/emails` | — |
+| Modulo_Reportes | CRM (reclamos, incidentes, leads con ZIP de evidencias), tickets | llamada directa a `/v1/emails` | — |
+| CSD_Purchasing | autorizaciones de compra | llamada directa a `/v1/emails` | — |
+| Modulo_IT | tickets | llamada directa a `/v1/emails` | — |
+| CSD_Crm | notificaciones CRM | llamada directa a `/v1/emails` | — |
+| Modulo_Administracion | verificación de datos de empleados | llamada directa a `/v1/emails` | — |
 
 ## 3. API v1
 
@@ -185,6 +186,163 @@ El asunto de un correo `sensitive` se muestra como `(confidencial)`. Orden: `cre
 | `GET /v1/admin/smtp/status` | host, puerto, cuenta y salud del SMTP — **nunca la contraseña** |
 
 La cuenta SMTP no se modifica por API: se configura en el servidor (§7).
+
+### 3.1 Cómo integrarse (consumidores)
+
+`csd-mail` **no tiene paquete cliente** (ADR 0005, decisión 5): cada aplicación llama a la API con su propio `HttpClient`. El consumidor manda el correo y le basta saber que el servicio lo **recibió** o lo **rechazó**. Enviar, reintentar contra el SMTP y averiguar por qué no salió un correo es trabajo del servicio, no del consumidor.
+
+**1. Regla de oro.** Recibido (`202`/`200`) = el correo es responsabilidad de `csd-mail`. El consumidor no espera a que salga, no consulta `GET /v1/emails/{id}` para decidir qué hacer y no vuelve a mandarlo. Ese endpoint es para soporte e historial.
+
+**2. Qué mandar.** `POST /v1/emails` con:
+
+| Header | Obligatorio | Qué lleva |
+|---|---|---|
+| `X-Api-Key` | sí | La key de **esa** aplicación (una por aplicación, §7). Va en la configuración del servidor, nunca en el código. |
+| `Idempotency-Key` | sí | Texto único por correo lógico (§4). Si el job o el usuario repite la llamada, el servicio no duplica el correo. |
+| `X-Correlation-Id` | no | El id de la petición del usuario o del job. Sirve para seguir el rastro en Seq. Formato `[A-Za-z0-9._:-]{1,64}`; si falta o no cumple, el servicio genera uno. |
+
+JSON para correos sin adjuntos o con adjuntos chicos; `multipart/form-data` para PDF o ZIP grandes (§3, "Encolado multipart").
+
+**3. Qué significa cada respuesta y qué hace el consumidor.**
+
+| Respuesta | Significado | Qué hace el consumidor |
+|---|---|---|
+| `202` | Recibido y encolado | Nada más. Guarda el `id` si quiere referenciarlo. |
+| `200` | Ya se había recibido (misma `Idempotency-Key`) | Igual que `202`. No es un duplicado. |
+| `400` | El pedido está mal: sin destinatarios válidos, sin asunto o cuerpo, adjunto inválido, plantilla inexistente… | Es un error de la aplicación: registra el `code` y el `correlationId` del problem+json y muestra el error. No reintenta sin corregir el pedido. |
+| `401` / `403` | Key inválida o sin permiso | Error de configuración: registra y avisa. |
+| `413` | El pedido supera el tamaño máximo | Igual que `400`. |
+| `429`, `5xx`, timeout, sin conexión | El servicio no está disponible | Registra el fallo y muestra un error visible (en un job de Hangfire, el job falla). **No** reintenta en un bucle propio y **no** envía por SMTP local. |
+
+**4. Timeout.** 10 s por llamada (estándar §6). Recibir un correo no tarda más; si tarda, el servicio está caído.
+
+**5. Jobs programados.** Si un job falla porque el servicio no está disponible, el reintento es el de Hangfire (el job completo). La `Idempotency-Key` evita correos duplicados aunque el job corra dos veces.
+
+**6. Direcciones.** Cada elemento de `to`, `cc` y `bcc` puede traer varias separadas por `;` o `,`. El consumidor no valida el formato: el servicio descarta las inválidas y las deja en `invalidAddresses` del historial. Si no queda ninguna válida responde `400 EMAIL_NO_VALID_RECIPIENTS`.
+
+**7. Ejemplo `net10.0`** (`IHttpClientFactory`).
+
+```csharp
+// Program.cs
+builder.Services.AddHttpClient("csd-mail", (sp, http) =>
+{
+    var config = sp.GetRequiredService<IConfiguration>();
+    http.BaseAddress = new Uri(config["CsdMail:BaseUrl"]!);   // p. ej. https://mail.csd.interno/
+    http.DefaultRequestHeaders.Add("X-Api-Key", config["CsdMail:ApiKey"]);
+    http.Timeout = TimeSpan.FromSeconds(10);
+});
+
+// Donde se envía el correo
+public async Task<Guid> EnviarAsync(string idempotencyKey, string? correlationId, CancellationToken ct)
+{
+    var http = httpClientFactory.CreateClient("csd-mail");
+    using var request = new HttpRequestMessage(HttpMethod.Post, "v1/emails")
+    {
+        Content = JsonContent.Create(new
+        {
+            to = new[] { "cliente@dominio.com" },
+            subject = "Estado de cuenta noviembre",
+            body = new { html = "<p>Adjunto su estado de cuenta.</p>" },
+            metadata = new { taskCode = "57", customer = "C00123" },
+        }),
+    };
+    request.Headers.Add("Idempotency-Key", idempotencyKey);
+    if (correlationId is not null)
+    {
+        request.Headers.Add("X-Correlation-Id", correlationId);
+    }
+
+    using var response = await http.SendAsync(request, ct);
+    if (response.StatusCode is HttpStatusCode.Accepted or HttpStatusCode.OK)
+    {
+        var accepted = await response.Content.ReadFromJsonAsync<JsonElement>(ct);
+        return accepted.GetProperty("id").GetGuid();               // recibido: nada más que hacer
+    }
+
+    var problem = await response.Content.ReadAsStringAsync(ct);    // problem+json: code y correlationId
+    logger.LogError("csd-mail rechazó el correo: {Status} {Problem}", (int)response.StatusCode, problem);
+    throw new InvalidOperationException($"No se pudo enviar el correo ({(int)response.StatusCode}).");
+}
+```
+
+Una excepción de `SendAsync` (timeout, sin conexión) también termina como error visible; no se reintenta.
+
+**8. Ejemplo `net48` / ASP.NET MVC.** Un solo `HttpClient` estático por aplicación. Cada `await` lleva `ConfigureAwait(false)` y no se usa `.Result` ni `.Wait()`: en MVC bloquean el hilo de la petición. El ejemplo serializa con Newtonsoft.Json; sirve cualquier serializador que dé el mismo JSON.
+
+```csharp
+private static readonly HttpClient MailHttp = CrearCliente();
+
+private static HttpClient CrearCliente()
+{
+    var http = new HttpClient
+    {
+        BaseAddress = new Uri(ConfigurationManager.AppSettings["CsdMail:BaseUrl"]),
+        Timeout = TimeSpan.FromSeconds(10),
+    };
+    http.DefaultRequestHeaders.Add("X-Api-Key", ConfigurationManager.AppSettings["CsdMail:ApiKey"]);
+    return http;
+}
+
+public static async Task<Guid> EnviarAsync(string idempotencyKey, string correlationId)
+{
+    var json = JsonConvert.SerializeObject(new
+    {
+        to = new[] { "cliente@dominio.com" },
+        subject = "Estado de cuenta noviembre",
+        body = new { html = "<p>Adjunto su estado de cuenta.</p>" },
+    });
+
+    using (var request = new HttpRequestMessage(HttpMethod.Post, "v1/emails"))
+    {
+        request.Content = new StringContent(json, Encoding.UTF8, "application/json");
+        request.Headers.Add("Idempotency-Key", idempotencyKey);
+        request.Headers.Add("X-Correlation-Id", correlationId);
+
+        using (var response = await MailHttp.SendAsync(request).ConfigureAwait(false))
+        {
+            var body = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+            if (response.StatusCode == HttpStatusCode.Accepted || response.StatusCode == HttpStatusCode.OK)
+            {
+                return Guid.Parse((string)JObject.Parse(body)["id"]);   // recibido: nada más que hacer
+            }
+
+            throw new InvalidOperationException("csd-mail rechazó el correo: " + (int)response.StatusCode + " " + body);
+        }
+    }
+}
+```
+
+Variante con adjunto (`multipart/form-data`): la parte `email` lleva el JSON **sin** `contentBase64` y una parte de archivo por adjunto, cuyo `filename` coincide con `attachments[].fileName`.
+
+```csharp
+var email = JsonConvert.SerializeObject(new
+{
+    to = new[] { "cliente@dominio.com" },
+    subject = "Estado de cuenta noviembre",
+    body = new { html = "<p>Adjunto su estado de cuenta.</p>" },
+    attachments = new[] { new { fileName = "EstadoCuenta.pdf", contentType = "application/pdf" } },
+});
+
+using (var form = new MultipartFormDataContent())
+{
+    form.Add(new StringContent(email, Encoding.UTF8, "application/json"), "email");
+
+    var archivo = new StreamContent(pdfStream);
+    archivo.Headers.ContentType = new MediaTypeHeaderValue("application/pdf");
+    form.Add(archivo, "files", "EstadoCuenta.pdf");
+
+    request.Content = form;   // el resto es igual: headers y lectura de la respuesta
+}
+```
+
+**9. Qué no hacer.**
+- Reintentar en un bucle propio ni lanzar el mismo correo otra vez con otra `Idempotency-Key`.
+- Consultar el estado en bucle esperando `Sent`.
+- Enviar por SMTP propio cuando el servicio falla.
+- Compartir una API key entre aplicaciones o ponerla en el código.
+- Validar direcciones o armar el diseño, la firma o el modo prueba: eso lo hace el servicio.
+
+**10. Dónde ver por qué no salió un correo.** Siempre en el servicio: `GET /v1/emails/{id}` (estado y `lastError.code`), `GET /v1/emails?metadata.…` para buscar por dato de negocio, Seq por `correlationId`, `/metrics`, `/health/ready` y el runbook (§10).
 
 ## 4. Idempotencia
 
@@ -378,10 +536,12 @@ Servidor SMTP lento o saturado. Bajar `Sending:MaxPerMinute`; revisar `mail_send
 | 2026-12-14 | Los reportes salen de un stub en carpeta local (una subcarpeta por `SourceApp`), no de `csd-reports` | `csd-reports` aún no existe | La implementación real de `IReportFileSource` contra `csd-reports`, que valide la pertenencia |
 | 2026-12-14 | `IReportFileSource` es un stub de carpeta (`FolderReportFileSource`) | `csd-reports` aún no existe | Implementación HTTP cuando exista el servicio |
 | 2026-12-14 | La firma se codifica como HTML (`MailConfig` la insertaba sin codificar) | Seguridad | Aceptado |
+| 2026-12-15 | Sin paquete NuGet cliente: el estándar §6 pide uno con timeout, reintentos y circuit breaker | El consumidor solo manda el correo y le basta con que el servicio lo reciba; no reintenta ni espera el SMTP (ADR 0005, decisión 5) | Excepción solo para `csd-mail`; el estándar no cambia. `csd-reports` decide cuando se construya |
 | 2026-12-11 | Datos en el esquema `mail` de la base DataInsight, no en base propia (desviación de ADR 0001) | El equipo no quiere administrar otra base | Mover a base propia si la carga o la disponibilidad de DataInsight afectan al correo (ADR 0005) |
 
 ## 12. Historial de cambios
 
 | Versión | Fecha | Cambio | ¿Rompe? |
 |---|---|---|---|
+| 0.1.0 | 2026-12-15 | Guía de integración para consumidores (§3.1); no hay paquete cliente | No |
 | 0.1.0 | 2026-12-14 | `/health/ready` y `/metrics`; job diario de retención; `POST /v1/emails/{id}/retry` responde 409 `EMAIL_PURGED` si el contenido ya se borró | No |
