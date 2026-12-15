@@ -128,6 +128,21 @@ public class EmailsQueryTests(LocalDbFixture db)
     }
 
     [Fact]
+    public async Task Retry_DeFailedPurgado_409EmailPurged()
+    {
+        Assert.SkipUnless(db.Available, Skip);
+        using var factory = new DbApiFactory(db.ConnectionString);
+        var client = factory.CreateClient();
+        var id = await EmailApi.CreateAsync(client, TestApiFactory.SendKey, Simple());
+        await db.ExecuteAsync($"UPDATE mail.EmailMessage SET Status = 'Failed', Body = NULL, LastErrorCode = 'SMTP_AUTH' WHERE EmailId = '{id}'");
+
+        var response = await EmailApi.SendAsync(client, TestApiFactory.SendKey, HttpMethod.Post, $"/v1/emails/{id}/retry");
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.Equal("EMAIL_PURGED", (await EmailApi.JsonAsync(response)).GetProperty("code").GetString());
+    }
+
+    [Fact]
     public async Task RetryYCancel_DeOtraApp_404()
     {
         Assert.SkipUnless(db.Available, Skip);

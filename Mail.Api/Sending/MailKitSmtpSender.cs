@@ -126,7 +126,7 @@ public sealed partial class MailKitSmtpSender(
         sentOnConnection = 0;
     }
 
-    private static SecureSocketOptions ParseSecurity(string value) => value switch
+    internal static SecureSocketOptions ParseSecurity(string value) => value switch
     {
         "Auto" => SecureSocketOptions.Auto,
         "StartTls" => SecureSocketOptions.StartTls,

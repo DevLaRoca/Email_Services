@@ -4,6 +4,7 @@ using Mail.Api.Data;
 using Mail.Api.Domain;
 using Mail.Api.Emails.Contracts;
 using Mail.Api.Http;
+using Mail.Api.Observability;
 using Mail.Api.Storage;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
@@ -15,6 +16,7 @@ public sealed partial class EmailService(
     MailDbContext db,
     IAttachmentStore store,
     IOptions<LimitsOptions> limits,
+    MailMetrics metrics,
     ILogger<EmailService> logger) : IEmailService
 {
     private const int MaxSubjectLength = 400;
@@ -178,6 +180,7 @@ public sealed partial class EmailService(
             db.EmailMessages.Add(message);
             await db.SaveChangesAsync(ct).ConfigureAwait(false);
             LogEnqueued(logger, message.EmailId, caller.SourceApp);
+            metrics.Enqueued(caller.SourceApp);
             return new EnqueueResult(true, message.EmailId, null);
         }
         catch (DbUpdateException ex) when (ex.InnerException is SqlException { Number: 2601 or 2627 })
@@ -289,13 +292,19 @@ public sealed partial class EmailService(
     {
         var now = DateTime.UtcNow;
         var rows = await Visible(caller)
-            .Where(e => e.EmailId == id && e.Status == EmailStatus.Failed)
+            .Where(e => e.EmailId == id && e.Status == EmailStatus.Failed && e.Body != null)
             .ExecuteUpdateAsync(s => s
                 .SetProperty(e => e.Status, EmailStatus.Queued)
                 .SetProperty(e => e.Attempts, 0)
                 .SetProperty(e => e.NextAttemptAt, now)
                 .SetProperty(e => e.LastErrorCode, (string?)null)
                 .SetProperty(e => e.LastErrorMessage, (string?)null), ct).ConfigureAwait(false);
+
+        if (rows == 0
+            && await Visible(caller).AnyAsync(e => e.EmailId == id && e.Status == EmailStatus.Failed && e.Body == null, ct).ConfigureAwait(false))
+        {
+            throw new MailApiException(StatusCodes.Status409Conflict, ErrorCodes.EmailPurged, "El contenido del correo ya se borró por retención");
+        }
 
         return await AfterTransitionAsync(caller, id, rows, ct).ConfigureAwait(false);
     }

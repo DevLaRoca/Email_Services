@@ -7,6 +7,8 @@ Checklists para probar a mano cada issue contra la base `Test_DataInsight`. Comp
 |---|---|---|
 | ES-3 | [ES-3.md](ES-3.md) | Encolado `/v1/emails`: validaciones, idempotencia, plantillas, adjuntos, búsqueda, cancelar/reintentar |
 | ES-4 | [ES-4.md](ES-4.md) | Worker y envío SMTP: modo prueba, conexión por lote, prioridad, errores, reintentos, huérfanos |
+| ES-5 | [ES-5.md](ES-5.md) | Diseño corporativo, firma, layout ninguno, adjuntos de reportes (`renderId`), imagen inline |
+| ES-6 | [ES-6.md](ES-6.md) | `/health/ready` (base, SMTP, cola), `/metrics`, reintento con `EMAIL_PURGED` |
 
 ## Preparación común (una vez por terminal)
 
@@ -18,8 +20,8 @@ Todo se corre en **PowerShell 7** desde la raíz del repo.
    |---|---|
    | `ConnectionStrings:Mail` | apunta a `Test_DataInsight` |
    | `Scalar:ApiKey` | la key `dev-local` en texto plano (la API solo guarda su hash) |
-   | `Smtp:Host`, `Smtp:Port`, `Smtp:Security`, `Smtp:User`, `Smtp:Password`, `Smtp:FromAddress` | servidor SMTP (solo ES-4) |
-   | `TestMode:RedirectTo` | **tu correo**: todo envío se redirige ahí (solo ES-4) |
+   | `Smtp:Host`, `Smtp:Port`, `Smtp:Security`, `Smtp:User`, `Smtp:Password`, `Smtp:FromAddress` | servidor SMTP (ES-4 en adelante) |
+   | `TestMode:RedirectTo` | **tu correo**: todo envío se redirige ahí (ES-4 en adelante) |
 
    > ⚠️ Con `Smtp:Host` cargado, la API **envía de verdad** los correos `Queued`. Mientras pruebes, deja siempre
    > `TestMode:RedirectTo` con tu correo; si queda vacío, los correos van a los destinatarios reales.

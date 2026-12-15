@@ -12,8 +12,8 @@
 - [x] ES-2 — Fase 2 — Base de la API (logging, correlación, API key, errores, OpenAPI) — ✅ Base de la API: Serilog, X-Correlation-Id, API key SHA-256 (send/admin), problem+json, OpenAPI+Scalar en Development, servicio Windows, GET /v1/whoami
 - [x] ES-3 — Fase 3 — Encolado (endpoints /v1/emails) — ✅ Encolado /v1/emails: POST JSON/multipart idempotente, plantillas {{CLAVE}}, adjuntos en disco, GET/búsqueda por SourceApp, retry/cancel, rate limit por IP
 - [x] ES-4 — Fase 4 — Worker y envío SMTP (cola, reintentos, modo prueba) — ✅ worker y envío SMTP: una conexión por lote, modo prueba, reintentos, recuperación de huérfanos
-- [ ] ES-5 — Fase 5 — Plantillas y adjuntos
-- [ ] ES-6 — Fase 6 — Salud, métricas y limpieza
+- [x] ES-5 — Fase 5 — Plantillas y adjuntos — ✅ diseño corporativo con firma configurable y codificada, layout ninguno, adjuntos renderId por stub con subcarpeta por app
+- [x] ES-6 — Fase 6 — Salud, métricas y limpieza — ✅ Health /health/ready, métricas Prometheus /metrics, job de retención diario y EMAIL_PURGED en retry
 - [ ] ES-7 — Fase 7 — Cliente NuGet Mail.Client (net48 + net10.0)
 - [ ] ES-8 — Fase 8 — Pruebas unitarias e integración
 - [ ] ES-9 — Fase 9 — Despliegue y operación
@@ -230,7 +230,9 @@ Fuente: `docs/plan-implementacion-correo.md` — Fase 9.
 1. Configuración: `appsettings.json` con valores por defecto; en el servidor, `appsettings.{Entorno}.json` / variables de entorno fuera de git; contraseña SMTP con DPAPI.
 2. Servicio de Windows (`sc create` + recuperación en los tres fallos); HTTPS interno.
 3. Procedimiento de publicación y vuelta atrás (carpeta de la versión anterior), probado una vez.
-4. Uptime Kuma sobre `/health/ready`; alertas por Teams (no por `csd-mail`).
+4. Uptime Kuma sobre `/health/ready`; alertas por Teams (no por `csd-mail`) al departamento de IT: SMTP sin configurar o caído, BD caída, cola atascada > 15 min.
+6. Restringir por red/IP `/health/ready` y `/metrics` (anónimos, sin rate limit; `/metrics` expone nombres de `SourceApp` y códigos de error) antes de publicar fuera de la red interna — hallazgo de seguridad #5 de ES-6.
+7. Dashboard de Grafana sobre `/metrics` (ES-6).
 5. Actualizar servicio-correo.md: catálogo, consumidores, historial `1.0.0`, deuda conocida.
 
 **Criterios de aceptación**
@@ -238,6 +240,8 @@ Fuente: `docs/plan-implementacion-correo.md` — Fase 9.
 - [ ] Servicio instalado con recuperación automática y HTTPS interno.
 - [ ] Publicación y rollback documentados y probados una vez.
 - [ ] Monitoreo en Uptime Kuma con alerta a Teams.
+- [ ] `/health/ready` y `/metrics` accesibles solo desde la red interna / IPs de Prometheus y Uptime Kuma.
+- [ ] Dashboard Grafana: enviados/fallidos por hora y app, cola pendiente, errores por código.
 - [ ] servicio-correo.md actualizado con versión 1.0.0.
 
 ---

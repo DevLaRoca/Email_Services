@@ -12,7 +12,7 @@ public sealed class DiskAttachmentStore(IOptions<AttachmentsOptions> options) : 
 {
     private const int MaxNameLength = 100;
 
-    private string Root
+    public string RootPath
     {
         get
         {
@@ -27,7 +27,7 @@ public sealed class DiskAttachmentStore(IOptions<AttachmentsOptions> options) : 
         var relative = string.Create(
             CultureInfo.InvariantCulture,
             $"{now:yyyy}/{now:MM}/{batchId:N}/{index:D2}-{Sanitize(fileName)}");
-        var full = System.IO.Path.Combine(Root, relative);
+        var full = System.IO.Path.Combine(RootPath, relative);
         Directory.CreateDirectory(System.IO.Path.GetDirectoryName(full)!);
 
         await using var stream = new FileStream(full, FileMode.CreateNew, FileAccess.Write, FileShare.None);
@@ -38,7 +38,7 @@ public sealed class DiskAttachmentStore(IOptions<AttachmentsOptions> options) : 
     public Task DeleteAsync(string storageRef, CancellationToken ct)
     {
         // Con separador final: una carpeta hermana ("attachments2") no pasa el chequeo.
-        var root = System.IO.Path.TrimEndingDirectorySeparator(Root) + System.IO.Path.DirectorySeparatorChar;
+        var root = System.IO.Path.TrimEndingDirectorySeparator(RootPath) + System.IO.Path.DirectorySeparatorChar;
         var full = System.IO.Path.GetFullPath(System.IO.Path.Combine(root, storageRef));
         if (full.StartsWith(root, StringComparison.OrdinalIgnoreCase) && File.Exists(full))
         {
@@ -50,7 +50,7 @@ public sealed class DiskAttachmentStore(IOptions<AttachmentsOptions> options) : 
 
     public Stream? OpenRead(string storageRef)
     {
-        var root = System.IO.Path.TrimEndingDirectorySeparator(Root) + System.IO.Path.DirectorySeparatorChar;
+        var root = System.IO.Path.TrimEndingDirectorySeparator(RootPath) + System.IO.Path.DirectorySeparatorChar;
         var full = System.IO.Path.GetFullPath(System.IO.Path.Combine(root, storageRef));
         if (!full.StartsWith(root, StringComparison.OrdinalIgnoreCase) || !File.Exists(full))
         {

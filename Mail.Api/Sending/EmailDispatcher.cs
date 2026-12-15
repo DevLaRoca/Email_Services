@@ -3,6 +3,7 @@ using System.Globalization;
 using MailKit.Net.Smtp;
 using Mail.Api.Data;
 using Mail.Api.Domain;
+using Mail.Api.Observability;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
@@ -20,6 +21,7 @@ public sealed partial class EmailDispatcher(
     IOptions<TestModeOptions> testModeOptions,
     IHostEnvironment environment,
     TimeProvider timeProvider,
+    MailMetrics metrics,
     ILogger<EmailDispatcher> logger)
 {
     private const string ClaimSql = """
@@ -78,6 +80,7 @@ public sealed partial class EmailDispatcher(
 
             var startedAt = Now();
             var stopwatch = Stopwatch.StartNew();
+            var elapsedMs = 0;
             try
             {
                 var (fromAddress, fromName) = ResolveSender(email);
@@ -97,15 +100,32 @@ public sealed partial class EmailDispatcher(
                 using var message = await factory.BuildAsync(email, fromAddress, fromName, routing, ct).ConfigureAwait(false);
                 var result = await sender.SendAsync(message, ct).ConfigureAwait(false);
                 stopwatch.Stop();
-                ApplySuccess(email, pending, routing, result, startedAt, (int)stopwatch.ElapsedMilliseconds);
+                elapsedMs = (int)stopwatch.ElapsedMilliseconds;
+                ApplySuccess(email, pending, routing, result, startedAt, elapsedMs);
             }
             catch (Exception ex) when (!ct.IsCancellationRequested)
             {
                 stopwatch.Stop();
-                ApplyFailure(email, ex, startedAt, (int)stopwatch.ElapsedMilliseconds);
+                elapsedMs = (int)stopwatch.ElapsedMilliseconds;
+                ApplyFailure(email, ex, startedAt, elapsedMs);
             }
 
             await db.SaveChangesAsync(ct).ConfigureAwait(false);
+            RecordMetrics(email, elapsedMs);
+        }
+    }
+
+    private void RecordMetrics(EmailMessage email, int elapsedMs)
+    {
+        metrics.SendDuration(elapsedMs);
+        switch (email.Status)
+        {
+            case EmailStatus.Sent or EmailStatus.PartiallySent:
+                metrics.Sent(email.SourceApp);
+                break;
+            case EmailStatus.Failed:
+                metrics.Failed(email.SourceApp, email.LastErrorCode ?? SendCodes.Error);
+                break;
         }
     }
 

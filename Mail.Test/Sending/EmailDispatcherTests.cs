@@ -1,5 +1,7 @@
 using Mail.Api.Data;
+using System.Diagnostics.Metrics;
 using Mail.Api.Domain;
+using Mail.Api.Observability;
 using Mail.Api.Sending;
 using Mail.Api.Storage;
 using Mail.Test.Db;
@@ -50,6 +52,38 @@ public sealed class EmailDispatcherTests(LocalDbFixture db) : IDisposable
         Assert.All(email.Recipients, r => Assert.Equal(RecipientStatus.Sent, r.Status));
         Assert.Equal(AttemptResult.Sent, Assert.Single(email.AttemptsLog).Result);
         Assert.Null(email.LastErrorCode);
+    }
+
+    [Fact]
+    public async Task Metricas_SentIncrementaMailSent_YTransitorioNoIncrementaMailFailed()
+    {
+        Assert.SkipUnless(db.Available, Skip);
+        using var factory = new TestMeterFactory();
+        using var metrics = new MailMetrics(factory);
+        using var probe = new CounterProbe(factory);
+
+        await ProcessAsync(await SeedAsync(), new FakeSmtpSender(), metrics: metrics);
+        await ProcessAsync(await SeedAsync(attempts: 1), new FakeSmtpSender().EnqueueThrow(new TimeoutException("lento")), metrics: metrics);
+
+        Assert.Equal(1, probe.Total("mail_sent"));
+        Assert.Equal("tareas-programadas", Assert.Single(probe.Measurements, m => m.Name == "mail_sent").Tags["sourceApp"]);
+        Assert.Equal(0, probe.Total("mail_failed"));
+    }
+
+    [Fact]
+    public async Task Metricas_FalloPermanenteIncrementaMailFailedConCodigo()
+    {
+        Assert.SkipUnless(db.Available, Skip);
+        using var factory = new TestMeterFactory();
+        using var metrics = new MailMetrics(factory);
+        using var probe = new CounterProbe(factory);
+
+        await ProcessAsync(await SeedAsync(attempts: 6), new FakeSmtpSender().EnqueueThrow(new IOException("cae")), metrics: metrics);
+
+        var failed = Assert.Single(probe.Measurements, m => m.Name == "mail_failed");
+        Assert.Equal(SendCodes.Connection, failed.Tags["errorCode"]);
+        Assert.Equal("tareas-programadas", failed.Tags["sourceApp"]);
+        Assert.Equal(0, probe.Total("mail_sent"));
     }
 
     [Fact]
@@ -351,7 +385,7 @@ public sealed class EmailDispatcherTests(LocalDbFixture db) : IDisposable
             .UseSqlServer((fixture ?? db).ConnectionString, sql => sql.MigrationsHistoryTable("__EFMigrationsHistory", "mail"))
             .Options);
 
-    private EmailDispatcher NewDispatcher(MailDbContext context, FakeSmtpSender sender, string redirectTo = "", int batchSize = 20) => new(
+    private EmailDispatcher NewDispatcher(MailDbContext context, FakeSmtpSender sender, string redirectTo = "", int batchSize = 20, MailMetrics? metrics = null) => new(
         context,
         sender,
         new MimeMessageFactory(new DiskAttachmentStore(Options.Create(new AttachmentsOptions { Path = folder })), reports, Options.Create(new LayoutOptions())),
@@ -361,12 +395,13 @@ public sealed class EmailDispatcherTests(LocalDbFixture db) : IDisposable
         Options.Create(new TestModeOptions { RedirectTo = redirectTo }),
         new TestEnvironment(),
         time,
+        metrics ?? new MailMetrics(new TestMeterFactory()),
         NullLogger<EmailDispatcher>.Instance);
 
-    private async Task ProcessAsync(Guid id, FakeSmtpSender sender, string redirectTo = "")
+    private async Task ProcessAsync(Guid id, FakeSmtpSender sender, string redirectTo = "", MailMetrics? metrics = null)
     {
         await using var context = NewContext();
-        await NewDispatcher(context, sender, redirectTo).ProcessAsync(id, TestContext.Current.CancellationToken);
+        await NewDispatcher(context, sender, redirectTo, metrics: metrics).ProcessAsync(id, TestContext.Current.CancellationToken);
     }
 
     private async Task<EmailMessage> LoadAsync(Guid id)
@@ -455,6 +490,51 @@ public sealed class EmailDispatcherTests(LocalDbFixture db) : IDisposable
 
             return ValueTask.FromResult(result);
         }
+    }
+
+    private sealed class TestMeterFactory : IMeterFactory
+    {
+        public List<Meter> Meters { get; } = [];
+
+        public Meter Create(MeterOptions options)
+        {
+            var meter = new Meter(options);
+            Meters.Add(meter);
+            return meter;
+        }
+
+        public void Dispose()
+        {
+            foreach (var meter in Meters)
+            {
+                meter.Dispose();
+            }
+        }
+    }
+
+    private sealed class CounterProbe : IDisposable
+    {
+        private readonly MeterListener listener = new();
+
+        public CounterProbe(TestMeterFactory factory)
+        {
+            listener.InstrumentPublished = (instrument, l) =>
+            {
+                if (factory.Meters.Contains(instrument.Meter))
+                {
+                    l.EnableMeasurementEvents(instrument);
+                }
+            };
+            listener.SetMeasurementEventCallback<long>((instrument, value, tags, _) =>
+                Measurements.Add((instrument.Name, value, tags.ToArray().ToDictionary(t => t.Key, t => t.Value))));
+            listener.Start();
+        }
+
+        public List<(string Name, long Value, Dictionary<string, object?> Tags)> Measurements { get; } = [];
+
+        public long Total(string name) => Measurements.Where(m => m.Name == name).Sum(m => m.Value);
+
+        public void Dispose() => listener.Dispose();
     }
 
     private sealed class FakeTime(DateTime now) : TimeProvider

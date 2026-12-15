@@ -47,6 +47,7 @@ public sealed class DbApiFactory : WebApplicationFactory<Program>
         // sin esto el worker real enviaría por el SMTP de la empresa los correos de la base de pruebas.
         builder.UseSetting("Sending:Enabled", "false");
         builder.UseSetting("Smtp:Host", "");
+        builder.UseSetting("Retention:Enabled", "false");
         builder.UseSetting("Logging:File:Path", "");
         foreach (var (key, value) in _settings)
         {
@@ -56,10 +57,13 @@ public sealed class DbApiFactory : WebApplicationFactory<Program>
         builder.ConfigureTestServices(services =>
         {
             services.AddSingleton<IApiClientStore>(Store);
-            foreach (var worker in services.Where(d => d.ImplementationType == typeof(Mail.Api.Sending.EmailWorker)).ToList())
+            var workers = new[] { typeof(Mail.Api.Sending.EmailWorker), typeof(Mail.Api.Observability.QueueStatsRefresher), typeof(Mail.Api.Retention.RetentionWorker) };
+            foreach (var worker in services.Where(d => d.ImplementationType is not null && workers.Contains(d.ImplementationType)).ToList())
             {
                 services.Remove(worker);
             }
+
+            services.AddSingleton<Mail.Api.Sending.ISmtpProbe>(new Mail.Test.Observability.FakeSmtpProbe());
         });
     }
 

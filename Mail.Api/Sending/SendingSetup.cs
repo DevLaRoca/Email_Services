@@ -16,6 +16,7 @@ public static class SendingSetup
         services.TryAddSingleton(TimeProvider.System);
         services.AddSingleton<SendThrottle>();
         services.AddSingleton<ISmtpSender, MailKitSmtpSender>();
+        services.AddSingleton<ISmtpProbe, MailKitSmtpProbe>();
         services.AddScoped<MimeMessageFactory>();
         services.AddScoped<EmailDispatcher>();
         services.AddHostedService<EmailWorker>();

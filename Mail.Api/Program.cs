@@ -2,6 +2,8 @@ using Mail.Api.Data;
 using Mail.Api.Emails;
 using Mail.Api.Http;
 using Mail.Api.Logging;
+using Mail.Api.Observability;
+using Mail.Api.Retention;
 using Mail.Api.Security;
 using Mail.Api.Sending;
 using Microsoft.AspNetCore.OpenApi;
@@ -22,6 +24,8 @@ builder.Services.AddMailApiKeyAuth();
 builder.Services.AddMailEmails(builder.Configuration);
 builder.Services.AddMailSending(builder.Configuration);
 builder.Services.AddMailRateLimit(builder.Configuration);
+builder.Services.AddMailObservability(builder.Configuration);
+builder.Services.AddMailRetention(builder.Configuration);
 builder.Services.AddOpenApi(o => o.AddDocumentTransformer((document, _, _) =>
 {
     document.Components ??= new OpenApiComponents();
@@ -80,8 +84,9 @@ if (app.Environment.IsDevelopment())
 
 app.MapControllers();
 
-// Salud mínima: el proceso responde. El /health/ready real llega en la Fase 6.
+// Salud mínima: el proceso responde.
 app.MapGet("/health/live", () => Results.Ok(new { status = "Healthy" })).AllowAnonymous().DisableRateLimiting();
+app.MapMailObservability();
 
 app.Run();
 

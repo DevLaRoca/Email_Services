@@ -168,11 +168,12 @@ El asunto de un correo `sensitive` se muestra como `(confidencial)`. Orden: `cre
 
 | Endpoint | Para |
 |---|---|
-| `POST /v1/emails/{id}/retry` | reintentar a mano un `Failed` |
+| `POST /v1/emails/{id}/retry` | reintentar a mano un `Failed`; si su contenido ya se borró por retención responde 409 `EMAIL_PURGED` |
 | `POST /v1/emails/{id}/cancel` | cancelar uno todavía `Queued` |
 | `GET /v1/whoami` | devuelve la `SourceApp` y permisos de la key (permiso `send`); sirve para probar una key |
-| `GET /health/live`, `GET /health/ready` | salud (BD + conexión SMTP + antigüedad de cola) |
-| `GET /metrics` | métricas para Prometheus |
+| `GET /health/live` | el proceso responde |
+| `GET /health/ready` | salud: checks `database`, `smtp` (prueba cacheada 30 s) y `queue`; JSON del estándar (`status`, `checks.*.status/ms/error`, `queue.oldestPendingSeconds`, `version`); 200 si todo sano, 503 si algo falla. Anónimo, con el límite por IP de `RateLimit:PerIpPerMinute`: `error` trae texto fijo (en `smtp`, `código: mensaje`, ej. `SMTP_AUTH: Error de autenticación…`); el detalle está en Seq |
+| `GET /metrics` | métricas `mail_*` y HTTP para Prometheus. Anónimo, con el límite por IP de `RateLimit:PerIpPerMinute` |
 
 ### Administración (permiso `admin`, lo usa DataInsight)
 
@@ -265,6 +266,13 @@ sin CC ni BCC, con `[PRUEBA] ` en el asunto y un recuadro con el ambiente y los 
 | `TestMode:RedirectTo` | `qa@…` | **vacío en Producción** (con valor, todo correo se redirige) — reemplaza `Test:RedirectEmailTo` del `App.config` de Tareas; varias direcciones separadas por `;` |
 | `TestMode:MaxRecipients` | 3 | máximo de direcciones de `RedirectTo` que se usan |
 | `Reports:StubPath` | `D:\\csd-mail\\reports` | carpeta del stub de reportes (`{sourceApp}/{renderId}.pdf`); vacío = ningún reporte existe |
+| `Health:SmtpCacheSeconds`, `Health:SmtpTimeoutSeconds` | 30, 10 | caché de la prueba SMTP de `/health/ready` y su tiempo límite |
+| `Health:QueueMaxAgeSeconds` | 900 | antigüedad máxima del correo pendiente más viejo antes de marcar `queue` Unhealthy |
+| `Health:QueueStatsSeconds` | 15 | cada cuánto se refresca la foto de la cola para las métricas |
+| `Retention:Enabled` | true | `false` apaga el job de limpieza |
+| `Retention:BodyDays` | 30 | cuerpo y adjuntos de los `Sent`, `PartiallySent` y `Cancelled` se borran pasado este plazo (los `Failed` los conservan) |
+| `Retention:RecordDays` | 365 | los registros terminados (incluidos `Failed`) se borran pasado este plazo |
+| `Retention:RunAtHour`, `Retention:BatchSize`, `Retention:OrphanMinAgeHours` | 2, 500, 24 | hora local de la corrida diaria, tamaño de lote y edad mínima de un archivo sin fila para considerarlo huérfano |
 | `Layout:DefaultSignature` | `Departamento de Sistemas` | firma cuando el pedido no trae `signature`; vacía = sin firma |
 | `Seq:ServerUrl`, `Seq:ApiKey` | `http://seq:5341` | vacío = sin Seq |
 | `Logging:File:Path`, `Logging:File:RetainedDays` | `logs/csd-mail-.log`, 30 | vacío = sin archivo; ruta relativa a la carpeta de la aplicación |
@@ -311,6 +319,8 @@ OpenTelemetry). Prometheus las raspa; Grafana las grafica.
 | `mail_queue_pending` | priority |
 | `mail_queue_oldest_seconds` | |
 | `mail_send_duration_ms` (p95) | |
+
+En Prometheus los counters salen con sufijo `_total`; los instrumentos no llevan unidad para que el exporter no agregue sufijos. `mail_queue_pending` tiene una serie por `priority` (`High`, `Normal`, `Low`) y cuenta los `Queued`. `oldestPendingSeconds` (también `mail_queue_oldest_seconds`) es la antigüedad del `Queued` con `NextAttemptAt` vencido más viejo; un reintento programado a futuro no cuenta como atascado. Los reintentos transitorios no suman a `mail_failed_total`.
 
 Dashboard Grafana: enviados/fallidos por hora y por aplicación, cola pendiente, errores por código.
 
@@ -364,7 +374,6 @@ Servidor SMTP lento o saturado. Bajar `Sending:MaxPerMinute`; revisar `mail_send
 | 2026-12-11 | `OpenTelemetry.Exporter.Prometheus.AspNetCore` en versión prerelease (`1.21.0-beta.1`) | No existe versión estable | Cambiar a la estable cuando salga (ADR 0005) |
 | 2026-12-14 | El contrato se publica en `/scalar` (Scalar), el estándar dice `/swagger` | .NET 10 trae OpenAPI nativo; Scalar es la interfaz elegida | Desviación menor; actualizar el estándar o aceptarla |
 | 2026-12-14 | Búsqueda por `metadata` sin índice (`JSON_VALUE` sobre `nvarchar(max)`) | Acotada por `SourceApp`, rango de fechas (30 días por defecto) e índice `IX_EmailMessage_SourceApp_CreatedAt` | Columna calculada indexada si hace falta |
-| 2026-12-14 | Adjuntos huérfanos si el proceso cae entre el disco y la BD | El guardado en disco y el insert no son atómicos | Limpieza en el job de ES-6 |
 | 2026-12-14 | Envío "al menos una vez": si el proceso cae después de que el SMTP aceptó y antes de guardar, el correo vuelve a `Queued` como huérfano y se reenvía | El envío SMTP y el guardado en BD no son atómicos | Aceptado; evaluar un identificador de mensaje para que el destinatario deduplique |
 | 2026-12-14 | Los reportes salen de un stub en carpeta local (una subcarpeta por `SourceApp`), no de `csd-reports` | `csd-reports` aún no existe | La implementación real de `IReportFileSource` contra `csd-reports`, que valide la pertenencia |
 | 2026-12-14 | `IReportFileSource` es un stub de carpeta (`FolderReportFileSource`) | `csd-reports` aún no existe | Implementación HTTP cuando exista el servicio |
@@ -375,4 +384,4 @@ Servidor SMTP lento o saturado. Bajar `Sending:MaxPerMinute`; revisar `mail_send
 
 | Versión | Fecha | Cambio | ¿Rompe? |
 |---|---|---|---|
-| — | — | — | — |
+| 0.1.0 | 2026-12-14 | `/health/ready` y `/metrics`; job diario de retención; `POST /v1/emails/{id}/retry` responde 409 `EMAIL_PURGED` si el contenido ya se borró | No |
