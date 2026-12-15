@@ -15,7 +15,7 @@
 - [x] ES-5 — Fase 5 — Plantillas y adjuntos — ✅ diseño corporativo con firma configurable y codificada, layout ninguno, adjuntos renderId por stub con subcarpeta por app
 - [x] ES-6 — Fase 6 — Salud, métricas y limpieza — ✅ Health /health/ready, métricas Prometheus /metrics, job de retención diario y EMAIL_PURGED en retry
 - [x] ES-7 — Fase 7 — Cliente NuGet Mail.Client (net48 + net10.0) — ✅ Guía de integración para consumidores (sin paquete cliente): docs de servicio-correo §3.1, ADR 0005 decisión 5
-- [ ] ES-8 — Fase 8 — Pruebas unitarias e integración
+- [x] ES-8 — Fase 8 — Pruebas unitarias e integración — ✅ Pruebas de flujo completo (API→worker→SMTP falso) y dos workers en paralelo sin duplicados; SMTP falso compartido
 - [ ] ES-9 — Fase 9 — Despliegue y operación
 
 ---

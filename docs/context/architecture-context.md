@@ -40,4 +40,4 @@ En `Mail.Api/`:
 - `Retention/` job diario de limpieza (`RetentionJob`, `RetentionWorker`): cuerpos y adjuntos a 30 días, registros a 1 año y archivos huérfanos. Usa `Data/`, `Domain/` y `Storage/`; la carpeta de adjuntos la toma de `IAttachmentStore.RootPath`, nunca la resuelve por su cuenta.
 - `Sending/` worker y envío SMTP (`EmailWorker`, `EmailDispatcher`, `MailKitSmtpSender`, reintentos, modo prueba). Usa `Data/`, `Domain/`, `Storage/` y `MailMetrics` de `Observability/`; no usa `Emails/`, `Controllers/` ni `Http/`. El worker solo arranca con `Smtp:Host` configurado.
 
-Tests con BD: LocalDB vía `LocalDbFixture` (colección `db`, base `MailTest_{guid}`; sin LocalDB se omiten con `Assert.SkipUnless`) y `DbApiFactory`.
+Tests con BD: LocalDB vía `LocalDbFixture` (colección `db`, base `MailTest_{guid}`; sin LocalDB se omiten con `Assert.SkipUnless`) y `DbApiFactory` (con `RunWorker = true` arranca el `EmailWorker` real para probar el flujo completo). SMTP falso en proceso: `MiniSmtpServer` (captura los mensajes recibidos).

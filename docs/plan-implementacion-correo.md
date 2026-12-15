@@ -144,8 +144,8 @@ está en `servicio-correo.md` §3.1.
 ## Fase 8 — Pruebas ⬜
 
 1. Unitarias: validación, clasificación de errores, backoff, modo prueba.
-2. Integración: `WebApplicationFactory` + SQL Server real (LocalDB o Testcontainers) + SMTP falso
-   (smtp4dev o Papercut en Docker).
+2. Integración: `WebApplicationFactory` + SQL Server real (LocalDB) + SMTP falso en proceso (`MiniSmtpServer`).
+   Motivo: Docker no corre en la máquina de desarrollo y la suite debe correr con `dotnet test` sin servicios externos.
 3. Caso clave: dos workers en paralelo **no** envían el mismo correo dos veces.
 
 ## Fase 9 — Despliegue y operación ⬜

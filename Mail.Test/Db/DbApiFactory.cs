@@ -22,6 +22,8 @@ public sealed class DbApiFactory : WebApplicationFactory<Program>
         AttachmentsPath = Path.Combine(Path.GetTempPath(), "mail-test-attachments-" + Guid.NewGuid().ToString("N"));
     }
 
+    public bool RunWorker { get; init; }
+
     public string AttachmentsPath { get; }
 
     public FakeApiClientStore Store { get; } = new FakeApiClientStore()
@@ -57,7 +59,9 @@ public sealed class DbApiFactory : WebApplicationFactory<Program>
         builder.ConfigureTestServices(services =>
         {
             services.AddSingleton<IApiClientStore>(Store);
-            var workers = new[] { typeof(Mail.Api.Sending.EmailWorker), typeof(Mail.Api.Observability.QueueStatsRefresher), typeof(Mail.Api.Retention.RetentionWorker) };
+            var workers = RunWorker
+                ? new[] { typeof(Mail.Api.Observability.QueueStatsRefresher), typeof(Mail.Api.Retention.RetentionWorker) }
+                : new[] { typeof(Mail.Api.Sending.EmailWorker), typeof(Mail.Api.Observability.QueueStatsRefresher), typeof(Mail.Api.Retention.RetentionWorker) };
             foreach (var worker in services.Where(d => d.ImplementationType is not null && workers.Contains(d.ImplementationType)).ToList())
             {
                 services.Remove(worker);
