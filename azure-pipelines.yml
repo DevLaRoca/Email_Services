@@ -54,6 +54,19 @@ stages:
           - powershell: dotnet publish Mail.Api/Mail.Api.csproj -c Release -r win-x64 --self-contained true -o $(Agent.TempDirectory)/csd-mail-app
             displayName: Publicar
           - powershell: |
+              npm ci
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+              npm audit --omit=dev --audit-level=high
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+              npm run build
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+              Copy-Item -Recurse dist "$(Agent.TempDirectory)/csd-mail-app/docs-site"
+              if (-not $?) { exit 1 }
+            displayName: Documentación
+            workingDirectory: docs-site
+            env:
+              ASTRO_TELEMETRY_DISABLED: 1
+          - powershell: |
               New-Item -ItemType Directory -Force -Path "$(Build.ArtifactStagingDirectory)/scripts" | Out-Null
               Copy-Item deploy/*.ps1 "$(Build.ArtifactStagingDirectory)/scripts"
             displayName: Copiar scripts

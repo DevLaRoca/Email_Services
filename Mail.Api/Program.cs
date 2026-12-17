@@ -64,6 +64,7 @@ app.UseMailMonitoringAccess();
 app.UseSerilogRequestLogging();
 app.UseExceptionHandler();
 app.UseStatusCodePages();
+app.UseMailDocsSite();
 // Antes de autenticar: los pedidos con key inválida (401) también cuentan, así se frena un barrido de keys.
 app.UseRateLimiter();
 app.UseAuthentication();

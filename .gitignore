@@ -492,3 +492,9 @@ appsettings.*.json
 
 # flow (local)
 .claude/flow/.runtime/
+
+# docs-site (Astro)
+docs-site/node_modules/
+docs-site/dist/
+docs-site/.astro/
+docs-site/src/content/docs/

@@ -40,14 +40,16 @@ Como el servicio se instala apuntando a `current`, la primera vez se hace así: 
 ## 2. Publicar por pipeline
 
 1. En Azure DevOps, ejecutar `azure-pipelines.yml` a mano (`Run pipeline`) eligiendo la **rama**. Los parámetros por defecto son los agentes de build y de pruebas.
-2. Etapa **Build**: debe terminar en verde (compilación, LocalDB, pruebas, publicación) y dejar el artefacto `csd-mail` (`package\csd-mail-<versión>.zip` y `scripts\`). La versión es `<VersionPrefix>-b<BuildId>`, por ejemplo `1.0.0-b123`.
+2. Etapa **Build**: debe terminar en verde (compilación, LocalDB, pruebas, publicación, documentación; el agente de build necesita Node.js 22 o superior) y dejar el artefacto `csd-mail` (`package\csd-mail-<versión>.zip` y `scripts\`). La versión es `<VersionPrefix>-b<BuildId>`, por ejemplo `1.0.0-b123`.
 3. Etapa **Pruebas**: aprobar si el entorno lo pide. El paso *Desplegar* corre `deploy.ps1` y termina cuando `/health/live` responde. Si falla, la salida indica el motivo; el pipeline **no** vuelve atrás solo (punto 4).
 
 ## 3. Publicar a mano
 
-Si el pipeline no está disponible. En el equipo de desarrollo:
+Si el pipeline no está disponible. En el equipo de desarrollo (la documentación requiere Node.js 22 o superior):
 ```powershell
 dotnet publish Mail.Api/Mail.Api.csproj -c Release -r win-x64 --self-contained true -o publish\app
+cd docs-site; npm ci; npm run build; cd ..
+Copy-Item -Recurse docs-site\dist publish\app\docs-site
 Compress-Archive -Path publish\app\* -DestinationPath csd-mail-<versión>.zip
 ```
 Copiar el `.zip` y `deploy\*.ps1` al servidor y, como administrador:
@@ -71,6 +73,7 @@ Vuelve a la versión anotada en `releases\previous.txt`; con `-Version <versión
 3. `/metrics` desde Prometheus (o el servidor): aparecen `mail_enqueued_total`, `mail_queue_pending`, etc.
 4. Enviar un correo de prueba (`POST /v1/emails`) y confirmar que llega a la dirección de `TestMode:RedirectTo` si está configurada.
 5. Revisar Seq y `D:\csd-mail\logs`: sin errores desde el arranque.
+6. Abrir `http://<servidor>:5080/docs/`: debe mostrar la documentación técnica.
 
 ## 6. Monitoreo
 

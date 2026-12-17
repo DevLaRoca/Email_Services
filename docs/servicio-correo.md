@@ -174,6 +174,7 @@ El asunto de un correo `sensitive` se muestra como `(confidencial)`. Orden: `cre
 | `GET /v1/whoami` | devuelve la `SourceApp` y permisos de la key (permiso `send`); sirve para probar una key |
 | `GET /health/live` | el proceso responde |
 | `GET /health/ready` | salud: checks `database`, `smtp` (prueba cacheada 30 s), `queue` y `storage` (carpeta de adjuntos accesible y con escritura); JSON del estándar (`status`, `checks.*.status/ms/error`, `queue.oldestPendingSeconds`, `version`); 200 si todo sano, 503 si algo falla. Anónimo, con el límite por IP de `RateLimit:PerIpPerMinute`: `error` trae texto fijo (en `smtp`, `código: mensaje`, ej. `SMTP_AUTH: Error de autenticación…`); el detalle está en Seq |
+| `GET /docs/` | documentación técnica (sitio estático Astro/Starlight). Anónimo y sin límite por IP |
 | `GET /metrics` | métricas `mail_*` y HTTP para Prometheus. Anónimo, con el límite por IP de `RateLimit:PerIpPerMinute` |
 
 ### Administración (permiso `admin`, lo usa DataInsight)
@@ -435,6 +436,7 @@ sin CC ni BCC, con `[PRUEBA] ` en el asunto y un recuadro con el ambiente y los 
 | `Layout:DefaultSignature` | `Departamento de Sistemas` | firma cuando el pedido no trae `signature`; vacía = sin firma |
 | `Seq:ServerUrl`, `Seq:ApiKey` | `http://seq:5341` | vacío = sin Seq |
 | `Logging:File:Path`, `Logging:File:RetainedDays` | `logs/csd-mail-.log`, 30 | vacío = sin archivo; ruta relativa a la carpeta de la aplicación |
+| `Docs:Path` | vacío | carpeta del sitio de documentación compilado; vacío = `docs-site` junto al ejecutable. Si la carpeta no existe, `/docs` responde 404 y el servicio arranca igual |
 | `Monitoring:AllowedNetworks` | `["10.0.6.0/24"]` | IP o CIDR desde donde se permite `/health/ready` y `/metrics` (el loopback siempre); el resto recibe `404`. Vacía = sin restricción solo en Development; en otro ambiente, vacía = solo loopback (con un Warning al arrancar). Con balanceador, configurar `ReverseProxy:KnownProxies`/`KnownNetworks`, porque `RemoteIpAddress` sería la del balanceador |
 | Prefijo `dpapi:` | `dpapi:<base64>` | cualquier valor de configuración con este prefijo se descifra al arrancar (DPAPI `LocalMachine`, entropía `csd-mail`); se genera con `deploy/protect-secret.ps1` en el mismo servidor. Un valor inválido corta el arranque nombrando la clave |
 | `Kestrel:Endpoints:Http` | `Url` `http://*:5080` | Solo red interna, sin TLS; ver `deploy/appsettings.Production.example.json` |
@@ -557,6 +559,7 @@ Servidor SMTP lento o saturado. Bajar `Sending:MaxPerMinute`; revisar `mail_send
 
 | Versión | Fecha | Cambio | ¿Rompe? |
 |---|---|---|---|
+| 1.1.0 | 2026-12-15 | Documentación técnica publicada en `/docs/` (`docs-site`, `Docs:Path`) | No |
 | 1.1.0 | 2026-12-15 | Preparado para varias instancias: `Sending:MaxPerMinute` global (contado en SQL), check `storage` en `/health/ready`, candado de retención, `ReverseProxy:KnownProxies`/`KnownNetworks`; índice `IX_EmailAttempt_StartedAt` (script `database/mail/005`) | No |
 | 1.0.0 | 2026-12-15 | Despliegue: secretos `dpapi:`, `Monitoring:AllowedNetworks`, pipeline, scripts y dashboard (`deploy/`, [despliegue](despliegue.md)) | No |
 | 0.1.0 | 2026-12-15 | Guía de integración para consumidores (§3.1); no hay paquete cliente | No |

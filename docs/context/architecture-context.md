@@ -28,7 +28,7 @@
 En `Mail.Api/`:
 - `Domain/` entidades.
 - `Data/` EF (`MailDbContext`, configuraciones, migraciones) y stores (`ApiClientStore`).
-- `Http/` middleware (correlación, SourceApp), `ReverseProxySetup` (`ForwardedHeaders` con `ReverseProxy:KnownProxies`/`KnownNetworks`) y errores (problem+json, `ErrorCodes`).
+- `Http/` middleware (correlación, SourceApp), `ReverseProxySetup` (`ForwardedHeaders` con `ReverseProxy:KnownProxies`/`KnownNetworks`) errores (problem+json, `ErrorCodes`) y `DocsSiteSetup` (sirve el sitio estático de `docs-site` en `/docs`).
 - `Security/` autenticación por API key y políticas `send` / `admin`.
 - `Logging/` configuración de Serilog.
 - `Controllers/` endpoints `/v1` (solo traducen HTTP a servicio; `EmailsController` → `/v1/emails`).
@@ -43,4 +43,4 @@ En `Mail.Api/`:
 
 Tests con BD: LocalDB vía `LocalDbFixture` (colección `db`, base `MailTest_{guid}`; sin LocalDB se omiten con `Assert.SkipUnless`) y `DbApiFactory` (con `RunWorker = true` arranca el `EmailWorker` real para probar el flujo completo). SMTP falso en proceso: `MiniSmtpServer` (captura los mensajes recibidos).
 
-Fuera de `Mail.Api/`: `deploy/` (scripts PowerShell de publicación, vuelta atrás, instalación del servicio y cifrado de secretos; plantilla de configuración de Producción; ejemplo de scrape de Prometheus y dashboard de Grafana en `deploy/grafana/`), `azure-pipelines.yml` (Build + Pruebas) y `docs/despliegue.md` (procedimiento). `MonitoringAccess` (en `Observability/`) no usa `Emails/`, `Controllers/` ni `Http/`.
+Fuera de `Mail.Api/`: `docs-site/` (Astro + Starlight; el contenido sale de `docs/` con `scripts/sync-docs.mjs`), `deploy/` (scripts PowerShell de publicación, vuelta atrás, instalación del servicio y cifrado de secretos; plantilla de configuración de Producción; ejemplo de scrape de Prometheus y dashboard de Grafana en `deploy/grafana/`), `azure-pipelines.yml` (Build + Pruebas) y `docs/despliegue.md` (procedimiento). `MonitoringAccess` (en `Observability/`) no usa `Emails/`, `Controllers/` ni `Http/`.

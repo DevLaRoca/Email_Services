@@ -97,6 +97,44 @@ Lo que csd-docs debe ofrecer para que csd-mail pueda integrarse sin huecos:
   o dejar escrito que conviven.
 - Nombres definitivos (csd-reports, csd-mail, csd-docs) y repositorio de csd-docs.
 
+## Respuesta de csd-reports (2026-12-15)
+
+csd-reports aceptó los requisitos 1–6. Queda acordado:
+
+- **Autenticación:** csd-reports también usa API key por aplicación (`X-Api-Key`, hash SHA-256, permisos,
+  vencimiento, rotación con 2 keys vigentes; csd-mail ya la soporta con dos filas por `SourceApp`). JWT solo para
+  usuarios del visor de reportes. Cada servicio tiene su propia key en csd-docs.
+- **Dueño y grants:** csd-reports sube el reporte como dueño (`ownerApp = csd-reports`) y en el mismo paso da
+  lectura al `sourceApp` que lo pidió. csd-mail valida dueño o grant de ese `sourceApp`.
+- **Identificador de aplicación común:** para que el grant funcione, el nombre de la aplicación debe ser el
+  **mismo** en los tres servicios (`SourceApp` de `mail.ApiClient` = aplicación en csd-reports = aplicación en
+  csd-docs). Definir una sola lista de nombres (ej. `tareas-programadas`, `crm`, `portal-clientes`).
+- **Retención:** el render acepta `temporary` (24 h, por defecto) o `standard` (≥ 30 días). El consumidor que
+  adjunta el reporte a un correo pide `standard`; si manda un `temporary`, csd-mail lo rechaza con
+  `EMAIL_ATTACHMENT_EXPIRES_TOO_SOON`. `holds` queda para v2.
+- **Flujo:**
+  ```
+  consumidor → POST csd-reports /v1/renders (retention: standard) ← Completed con fileId
+  consumidor → POST csd-mail /v1/emails  attachments: [{ fileId, fileName }]
+  csd-mail   → GET csd-docs /v1/files/{id}/meta  (dueño/grant del sourceApp, tamaño, vencimiento)
+  worker     → GET csd-docs /v1/files/{id}       (verifica sha256) → envía
+  ```
+  El `renderId` nunca llega a csd-mail.
+- **Correlación:** el consumidor manda el mismo `X-Correlation-Id` a csd-reports y a csd-mail; cada servicio lo
+  propaga a csd-docs.
+- **Lo que csd-docs v1 agrega por csd-reports:** subida por streaming con `Idempotency-Key`, grants al subir,
+  clase `temporary`, enlaces firmados (`/links`) para el visor.
+
+**Pendientes:**
+- **Observabilidad (decide el líder del proyecto):** csd-reports usa Prometheus + Loki + Tempo vía OpenTelemetry
+  y propone que csd-mail mande sus logs a Loki en lugar de Seq. Para csd-mail el cambio es chico (sink
+  `Serilog.Sinks.Grafana.Loki`, activado por configuración; vacío = apagado, como Seq). Las métricas `/metrics` ya
+  son compatibles. Trazas (Tempo) en csd-mail serían un cambio aparte.
+- **Quién construye csd-docs y en qué repositorio.** Bloquea la Fase 3 de csd-reports y los adjuntos de csd-mail
+  (1.2). No bloquea la primera publicación de csd-mail (1.1).
+- Guía de integración de csd-mail (§3.1) en 1.2: pedir `retention: standard` al renderizar y reusar el mismo
+  `X-Correlation-Id`.
+
 ## Alternativas consideradas
 
 | Alternativa | Por qué no |
