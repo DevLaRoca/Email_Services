@@ -8,12 +8,11 @@ Resumen: el pipeline `azure-pipelines.yml` compila, prueba y genera un `.zip` au
 
 1. **Carpetas** (como administrador):
    ```powershell
-   'releases','config','attachments','logs' | ForEach-Object { New-Item -ItemType Directory -Force -Path "D:\csd-mail\$_" }
+   'releases','config','logs' | ForEach-Object { New-Item -ItemType Directory -Force -Path "D:\csd-mail\$_" }
    ```
 2. **Cuenta de servicio**: una gMSA (`DOMINIO\svc-csd-mail$`, sin contraseña) o una cuenta normal.
-3. **Permisos** de la cuenta del servicio: escritura en `attachments` y `logs`; lectura en el resto; `config` solo para la cuenta del servicio y los administradores (ahí viven los secretos cifrados).
+3. **Permisos** de la cuenta del servicio: escritura en `logs`; lectura en el resto; `config` solo para la cuenta del servicio y los administradores (ahí viven los secretos cifrados).
    ```powershell
-   icacls D:\csd-mail\attachments /grant "<cuenta>:(OI)(CI)M"
    icacls D:\csd-mail\logs /grant "<cuenta>:(OI)(CI)M"
    icacls D:\csd-mail /grant "<cuenta>:(OI)(CI)RX"
    icacls D:\csd-mail\config /inheritance:r /grant "<cuenta>:(OI)(CI)R" "Administrators:(OI)(CI)F"
@@ -34,6 +33,7 @@ Resumen: el pipeline `azure-pipelines.yml` compila, prueba y genera un `.zip` au
 9. **Agente de Azure DevOps** del servidor (pool `modulos-datainsight`, agente `WAP-LR2`): su cuenta debe poder detener y arrancar el servicio y escribir en `D:\csd-mail`. No guardar secretos en variables del pipeline.
 10. **Agente de build** (`CTOSCANO-LAP`, pool `rhroulette-build`): debe correr con la cuenta del desarrollador (no como `NETWORK SERVICE`) para ver LocalDB, que usan las pruebas. Si LocalDB no está disponible el pipeline falla antes de las pruebas.
 11. En Azure DevOps, crear el entorno `csd-mail-pruebas` (se le pueden poner aprobaciones).
+12. **Versión 1.3.0**: correr `database/mail/007_adjuntos_solo_file_service.sql` en `DataInsight` **antes** de publicarla (cancela los correos pendientes con adjunto en disco y borra esas filas). La carpeta `D:\csd-mail\attachments` de versiones anteriores ya no se usa: se puede borrar después de verificar la publicación.
 
 Como el servicio se instala apuntando a `current`, la primera vez se hace así: publicar (pipeline o a mano, punto 2 o 3; el arranque y la espera de `/health/live` fallarán porque el servicio aún no existe), correr `install-service.ps1` y arrancar el servicio.
 
@@ -105,7 +105,7 @@ Antes de dar el servicio por instalado: hacer en pruebas una publicación y una 
 
 El código ya soporta 2 o más nodos detrás de un balanceador interno; con un solo nodo todo funciona igual. Para activarlo:
 1. Correr `database/mail/005_indice_intentos.sql` en `DataInsight` (lo corre el desarrollador): crea el índice que usa el límite global de envío.
-2. Carpeta compartida para los adjuntos: `Attachments:Path` con una ruta UNC en todos los nodos. La cuenta del servicio necesita permisos en el recurso compartido y en NTFS (se recomienda una gMSA, que sirve en todos los nodos).
+2. Sin carpeta compartida: csd-mail ya no guarda archivos (los adjuntos van a File Service).
 3. El mismo `Sending:MaxPerMinute` en todos los nodos: el límite es global (se cuenta en SQL), no se suma por nodo.
 4. `ReverseProxy:KnownProxies` (o `KnownNetworks`) con la IP del balanceador, para que la restricción por IP, el rate limit y los logs vean la IP real del cliente. `RateLimit:PerIpPerMinute` sigue siendo por instancia.
 5. El balanceador chequea `/health/live`, no `/health/ready`: un SMTP caído no debe sacar nodos, la API sigue encolando.

@@ -19,14 +19,11 @@ public sealed class DbApiFactory : WebApplicationFactory<Program>
     {
         _connectionString = connectionString;
         _settings = settings ?? new Dictionary<string, string>();
-        AttachmentsPath = Path.Combine(Path.GetTempPath(), "mail-test-attachments-" + Guid.NewGuid().ToString("N"));
     }
 
     public Mail.Test.Storage.FakeFileServiceClient FileService { get; } = new();
 
     public bool RunWorker { get; init; }
-
-    public string AttachmentsPath { get; }
 
     public FakeApiClientStore Store { get; } = new FakeApiClientStore()
         .Add(TestApiFactory.SendKey, new ApiClientIdentity(1, "tareas-programadas", true, false))
@@ -44,7 +41,6 @@ public sealed class DbApiFactory : WebApplicationFactory<Program>
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseSetting("ConnectionStrings:Mail", _connectionString);
-        builder.UseSetting("Attachments:Path", AttachmentsPath);
         builder.UseSetting("Seq:ServerUrl", "");
 
         // El host de pruebas corre en Development y carga los user-secrets del desarrollador (Smtp:*):
@@ -72,14 +68,5 @@ public sealed class DbApiFactory : WebApplicationFactory<Program>
 
             services.AddSingleton<Mail.Api.Sending.ISmtpProbe>(new Mail.Test.Observability.FakeSmtpProbe());
         });
-    }
-
-    protected override void Dispose(bool disposing)
-    {
-        base.Dispose(disposing);
-        if (disposing && Directory.Exists(AttachmentsPath))
-        {
-            Directory.Delete(AttachmentsPath, recursive: true);
-        }
     }
 }

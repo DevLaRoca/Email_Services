@@ -10,7 +10,7 @@ public sealed class EmailAttachmentConfiguration : IEntityTypeConfiguration<Emai
     {
         builder.ToTable("EmailAttachment", t =>
         {
-            t.HasCheckConstraint("CK_EmailAttachment_StorageKind", "[StorageKind] IN ('disk', 'fileservice')");
+            t.HasCheckConstraint("CK_EmailAttachment_StorageKind", "[StorageKind] IN ('fileservice')");
             t.HasCheckConstraint("CK_EmailAttachment_Inline", "[Inline] = 0 OR [ContentId] IS NOT NULL");
         });
         builder.HasKey(x => x.EmailAttachmentId).HasName("PK_EmailAttachment");

@@ -264,6 +264,7 @@ public class EmailsEnqueueTests(LocalDbFixture db)
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         Assert.Equal("EMAIL_ATTACHMENT_TOO_LARGE", (await EmailApi.JsonAsync(response)).GetProperty("code").GetString());
+        Assert.Empty(factory.FileService.Uploads);
     }
 
     [Theory]
@@ -481,25 +482,226 @@ public class EmailsEnqueueTests(LocalDbFixture db)
         Assert.Equal(("otro.pdf", "application/x-otro"), (rows[1].FileName, rows[1].ContentType));
     }
 
+    private static object Base64Body(params object[] attachments) => FileBody(attachments);
+
+    private static object Base64(string fileName, byte[] content, string? contentType = null) => contentType is null
+        ? new { fileName, contentBase64 = Convert.ToBase64String(content) }
+        : new { fileName, contentBase64 = Convert.ToBase64String(content), contentType };
+
     [Fact]
-    public async Task FileNameConPuntosYBarra_SeGuardaDentroDeAttachmentsPath()
+    public async Task Base64_SeSubeAFileService_YQuedaFilaFileService()
+    {
+        Assert.SkipUnless(db.Available, Skip);
+        using var factory = new DbApiFactory(db.ConnectionString);
+        var client = factory.CreateClient();
+        var content = Encoding.UTF8.GetBytes("hola");
+
+        var emailId = await EmailApi.CreateAsync(client, TestApiFactory.SendKey, Base64Body(Base64("a.txt", content, "text/plain")));
+
+        var upload = Assert.Single(factory.FileService.Uploads);
+        Assert.Equal("tareas-programadas", upload.SourceApp);
+        Assert.Equal(content, upload.Content.ToArray());
+        Assert.Equal(1, factory.FileService.UploadedFiles);
+        var row = await factory.WithDbAsync(ctx => ctx.EmailAttachments.AsNoTracking().SingleAsync(a => a.EmailId == emailId, TestContext.Current.CancellationToken));
+        Assert.Equal(AttachmentStorageKind.FileService, row.StorageKind);
+        Assert.True(Guid.TryParse(row.StorageRef, out var fileId));
+        Assert.True(factory.FileService.Content.ContainsKey(fileId));
+        Assert.Equal(Mail.Test.Storage.FakeFileServiceClient.Sha256Of(content), row.Sha256);
+        Assert.Equal(content.Length, row.SizeBytes);
+        Assert.NotNull(row.ExpiresAt);
+        Assert.Empty(factory.FileService.AccessCalls);
+    }
+
+    [Fact]
+    public async Task Base64_MismoPostRepetido_NoSubeOtraVez()
+    {
+        Assert.SkipUnless(db.Available, Skip);
+        using var factory = new DbApiFactory(db.ConnectionString);
+        var client = factory.CreateClient();
+        var key = Guid.NewGuid().ToString();
+        var body = Base64Body(Base64("a.txt", [1, 2, 3]));
+
+        var first = await EmailApi.PostAsync(client, TestApiFactory.SendKey, key, body);
+        var second = await EmailApi.PostAsync(client, TestApiFactory.SendKey, key, body);
+
+        Assert.Equal(HttpStatusCode.Accepted, first.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, second.StatusCode);
+        Assert.Single(factory.FileService.Uploads);
+        Assert.Equal(1, factory.FileService.UploadedFiles);
+    }
+
+    [Fact]
+    public async Task Base64_SegundaSubidaFalla_ElReintentoReutilizaLaKeyDeLaPrimera()
+    {
+        Assert.SkipUnless(db.Available, Skip);
+        using var factory = new DbApiFactory(db.ConnectionString);
+        var client = factory.CreateClient();
+        var key = Guid.NewGuid().ToString();
+        var body = Base64Body(Base64("a.txt", [1, 2, 3]), Base64("b.txt", [4, 5, 6]));
+        factory.FileService.UploadErrors["b.txt"] = new FileServiceException(FileServiceError.Unavailable, 503, null, "caído");
+
+        var failed = await EmailApi.PostAsync(client, TestApiFactory.SendKey, key, body);
+        factory.FileService.UploadErrors.Clear();
+        var retried = await EmailApi.PostAsync(client, TestApiFactory.SendKey, key, body);
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, failed.StatusCode);
+        Assert.Equal(HttpStatusCode.Accepted, retried.StatusCode);
+        var uploads = factory.FileService.Uploads.ToList();
+        // 1.ª vuelta: a (ok) y b (falla); reintento: a y b otra vez, con las mismas keys.
+        Assert.Equal(4, uploads.Count);
+        Assert.Equal(uploads[0].IdempotencyKey, uploads[2].IdempotencyKey);
+        Assert.Equal(uploads[1].IdempotencyKey, uploads[3].IdempotencyKey);
+        Assert.Equal(2, factory.FileService.UploadedFiles);
+    }
+
+    [Fact]
+    public async Task Base64_ArchivoSobreMaxUploadMB_400TooLarge_SinSubir()
+    {
+        Assert.SkipUnless(db.Available, Skip);
+        using var factory = new DbApiFactory(db.ConnectionString, new Dictionary<string, string> { ["FileService:MaxUploadMB"] = "1" });
+        var client = factory.CreateClient();
+
+        var (response, code) = await PostWithCodeAsync(client, Base64Body(Base64("a.txt", [1]), Base64("grande.bin", new byte[(1024 * 1024) + 10])));
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal("EMAIL_ATTACHMENT_TOO_LARGE", code);
+        Assert.Empty(factory.FileService.Uploads);
+    }
+
+    [Fact]
+    public async Task Base64ConSaltosDeLinea_EnElLimite_SeAcepta()
+    {
+        Assert.SkipUnless(db.Available, Skip);
+        using var factory = new DbApiFactory(db.ConnectionString, new Dictionary<string, string> { ["FileService:MaxUploadMB"] = "1" });
+        var client = factory.CreateClient();
+        var content = new byte[1024 * 1024];
+        Random.Shared.NextBytes(content);
+        var wrapped = Convert.ToBase64String(content, Base64FormattingOptions.InsertLineBreaks);
+
+        var response = await EmailApi.PostAsync(client, TestApiFactory.SendKey, Guid.NewGuid().ToString(),
+            Base64Body(new { fileName = "limite.bin", contentBase64 = wrapped, contentType = "application/pdf" }));
+
+        Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
+        Assert.Equal(content.Length, Assert.Single(factory.FileService.Uploads).Content.Length);
+    }
+
+    [Fact]
+    public async Task Base64Vacio_400AttachmentInvalid_SinSubir()
     {
         Assert.SkipUnless(db.Available, Skip);
         using var factory = new DbApiFactory(db.ConnectionString);
         var client = factory.CreateClient();
 
-        var id = await EmailApi.CreateAsync(client, TestApiFactory.SendKey, new
-        {
-            to = EmailApi.ToA,
-            subject = "Hola",
-            body = new { html = "<p>x</p>" },
-            attachments = new[] { new { fileName = "..\\..\\x.txt", contentBase64 = Convert.ToBase64String("hola"u8.ToArray()) } },
-        });
+        var (response, code) = await PostWithCodeAsync(client, Base64Body(new { fileName = "a.txt", contentBase64 = " " }));
 
-        var attachment = await factory.WithDbAsync(ctx => ctx.EmailAttachments.AsNoTracking().SingleAsync(a => a.EmailId == id, TestContext.Current.CancellationToken));
-        var root = Path.GetFullPath(factory.AttachmentsPath);
-        var full = Path.GetFullPath(Path.Combine(root, attachment.StorageRef));
-        Assert.StartsWith(root, full, StringComparison.OrdinalIgnoreCase);
-        Assert.True(File.Exists(full));
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal("EMAIL_ATTACHMENT_INVALID", code);
+        Assert.Empty(factory.FileService.Uploads);
+    }
+
+    [Fact]
+    public async Task FileIdRechazadoConBase64_DevuelveElCodigoDeAccess_SinSubir()
+    {
+        Assert.SkipUnless(db.Available, Skip);
+        using var factory = new DbApiFactory(db.ConnectionString);
+        var client = factory.CreateClient();
+
+        var (response, code) = await PostWithCodeAsync(client, Base64Body(Base64("a.txt", [1, 2, 3]), new { fileId = Guid.NewGuid() }));
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal("ATTACHMENT_NOT_FOUND", code);
+        Assert.Empty(factory.FileService.Uploads);
+    }
+
+    [Fact]
+    public async Task Base64_TotalSobreMaxAttachmentMB_400TooLarge_SinSubir()
+    {
+        Assert.SkipUnless(db.Available, Skip);
+        using var factory = new DbApiFactory(db.ConnectionString, new Dictionary<string, string> { ["Limits:MaxAttachmentMB"] = "1" });
+        var client = factory.CreateClient();
+        var half = new byte[600 * 1024];
+
+        var (response, code) = await PostWithCodeAsync(client, Base64Body(Base64("a.bin", half), Base64("b.bin", half)));
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal("EMAIL_ATTACHMENT_TOO_LARGE", code);
+        Assert.Empty(factory.FileService.Uploads);
+    }
+
+    [Theory]
+    [InlineData("a.png", null, "image/png")]
+    [InlineData("a.xyz", null, "application/octet-stream")]
+    [InlineData("a.pdf", "application/x-otro", "application/x-otro")]
+    public async Task Base64_ElContentTypeSeSubeInferidoOTalCual(string fileName, string? contentType, string expected)
+    {
+        Assert.SkipUnless(db.Available, Skip);
+        using var factory = new DbApiFactory(db.ConnectionString);
+        var client = factory.CreateClient();
+
+        await EmailApi.CreateAsync(client, TestApiFactory.SendKey, Base64Body(Base64(fileName, [1, 2, 3], contentType)));
+
+        Assert.Equal(expected, Assert.Single(factory.FileService.Uploads).ContentType);
+    }
+
+    [Fact]
+    public async Task Base64_ElFileNameLlegaTalCualALaSubida()
+    {
+        Assert.SkipUnless(db.Available, Skip);
+        using var factory = new DbApiFactory(db.ConnectionString);
+        var client = factory.CreateClient();
+
+        await EmailApi.CreateAsync(client, TestApiFactory.SendKey, Base64Body(Base64("..\\..\\x.txt", "hola"u8.ToArray())));
+
+        Assert.Equal("..\\..\\x.txt", Assert.Single(factory.FileService.Uploads).FileName);
+    }
+
+    [Theory]
+    [InlineData("unavailable", 503, "FILE_SERVICE_UNAVAILABLE")]
+    [InlineData("misconfigured", 503, "FILE_SERVICE_UNAVAILABLE")]
+    [InlineData("toolarge", 400, "EMAIL_ATTACHMENT_TOO_LARGE")]
+    [InlineData("rejected", 400, "EMAIL_ATTACHMENT_INVALID")]
+    [InlineData("infected", 400, "EMAIL_ATTACHMENT_INVALID")]
+    public async Task Base64_ErrorDeSubida_SeTraduceALaRespuesta(string scenario, int status, string expectedCode)
+    {
+        Assert.SkipUnless(db.Available, Skip);
+        using var factory = new DbApiFactory(db.ConnectionString);
+        var client = factory.CreateClient();
+        factory.FileService.UploadFailure = scenario switch
+        {
+            "unavailable" => new FileServiceException(FileServiceError.Unavailable, 503, null, "x"),
+            "misconfigured" => new FileServiceException(FileServiceError.Misconfigured, 403, "AUTH_SCOPE_MISSING", "x"),
+            "toolarge" => new FileServiceException(FileServiceError.TooLarge, 413, null, "x"),
+            "rejected" => new FileServiceException(FileServiceError.Rejected, 415, "FILE_TYPE_NOT_ALLOWED", "x"),
+            _ => new FileServiceException(FileServiceError.Rejected, 422, "FILE_INFECTED", "virus-xyz"),
+        };
+
+        var response = await EmailApi.PostAsync(client, TestApiFactory.SendKey, Guid.NewGuid().ToString(), Base64Body(Base64("a.txt", [1, 2, 3])));
+        var text = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+
+        Assert.Equal(status, (int)response.StatusCode);
+        Assert.Equal(expectedCode, JsonDocument.Parse(text).RootElement.GetProperty("code").GetString());
+        Assert.DoesNotContain("FILE_INFECTED", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("FILE_TYPE_NOT_ALLOWED", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("virus-xyz", text, StringComparison.Ordinal);
+        if (status == 503)
+        {
+            Assert.Equal(TimeSpan.FromSeconds(30), response.Headers.RetryAfter?.Delta);
+        }
+    }
+
+    [Theory]
+    [InlineData("sha")]
+    [InlineData("size")]
+    public async Task Base64_RespuestaDeSubidaNoCoincide_503(string field)
+    {
+        Assert.SkipUnless(db.Available, Skip);
+        using var factory = new DbApiFactory(db.ConnectionString);
+        var client = factory.CreateClient();
+        factory.FileService.UploadTransform = r => field == "sha" ? r with { Sha256 = new string('0', 64) } : r with { Size = r.Size + 1 };
+
+        var (response, code) = await PostWithCodeAsync(client, Base64Body(Base64("a.txt", [1, 2, 3])));
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+        Assert.Equal("FILE_SERVICE_UNAVAILABLE", code);
     }
 }

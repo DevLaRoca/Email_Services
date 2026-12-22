@@ -19,7 +19,7 @@
 - [x] ES-18 — Preparar csd-mail para varias instancias (balanceo y alta disponibilidad) — ✅ Preparado para varias instancias: límite de envío global en SQL, candado de retención, check storage, ReverseProxy/ForwardedHeaders, índice IX_EmailAttempt_StartedAt (005), dashboard con max; versión 1.1.0
 - [ ] ES-9 — Fase 9 — Despliegue y operación
 - [x] ES-19 — Integrar adjuntos por referencia con File Service (csd-mail 1.2) — ✅ Adjuntos por fileId de File Service: /access al aceptar, descarga con sha256 por lote, sin renderId ni multipart (1.2.0)
-- [ ] ES-20 — Adjuntos base64 a File Service y eliminar almacenamiento en disco
+- [x] ES-20 — Adjuntos base64 a File Service y eliminar almacenamiento en disco — ✅ Adjuntos base64 se suben a File Service (Idempotency-Key determinística, sha256 verificado); csd-mail sin almacenamiento en disco (1.3.0)
 
 ---
 

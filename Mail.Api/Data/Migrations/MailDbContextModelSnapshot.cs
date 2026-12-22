@@ -159,7 +159,7 @@ namespace Mail.Api.Data.Migrations
                         {
                             t.HasCheckConstraint("CK_EmailAttachment_Inline", "[Inline] = 0 OR [ContentId] IS NOT NULL");
 
-                            t.HasCheckConstraint("CK_EmailAttachment_StorageKind", "[StorageKind] IN ('disk', 'fileservice')");
+                            t.HasCheckConstraint("CK_EmailAttachment_StorageKind", "[StorageKind] IN ('fileservice')");
                         });
                 });
 

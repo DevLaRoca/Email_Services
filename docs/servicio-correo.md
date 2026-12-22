@@ -82,6 +82,8 @@ Header obligatorio: `Idempotency-Key: <texto único por correo lógico>`.
   y en el HTML `<img src="cid:logo">`.
 - Remitente: el `FromAddress` / `FromName` configurado para la aplicación (API key).
 - Cada adjunto lleva exactamente uno de `fileId` (archivo en File Service) o `contentBase64`; ambos o ninguno da `400 EMAIL_ATTACHMENT_INVALID`.
+  El base64 admite hasta `FileService:MaxUploadMB` (10 MB) por archivo; csd-mail lo sube a File Service al aceptar el correo. Los tipos aceptados los decide File Service
+  (por defecto pdf, png, jpg, gif, webp, tif, txt, csv, xlsx, xls, docx, doc, rtf, zip, xml y json); sin `contentType` se infiere por la extensión y una extensión desconocida se sube como `application/octet-stream`.
   `fileName` es obligatorio con base64; con `fileId` es opcional (se usa el de File Service). `renderId` y `multipart/form-data` ya no existen (`multipart` responde `415`).
 - Con `fileId`, el productor del archivo da antes un grant de lectura de 7 días a `mail-service`; csd-mail valida cada `fileId` al aceptar
   (`GET /v1/files/{id}/access?app={sourceApp}`, sin descargar) y guarda tamaño, sha256 y vencimiento. El archivo se descarga al enviar y se verifica su sha256.
@@ -143,8 +145,8 @@ Toda respuesta de error es `application/problem+json` con `code` y `correlationI
 | `EMAIL_NO_VALID_RECIPIENTS` | 400 | ningún destinatario es válido (extensión `invalidAddresses`) |
 | `EMAIL_SUBJECT_REQUIRED` | 400 | sin asunto (ni del pedido ni de la plantilla) |
 | `EMAIL_BODY_REQUIRED` | 400 | sin `body.html` ni plantilla con HTML |
-| `EMAIL_ATTACHMENT_INVALID` | 400 | adjunto con cero o dos fuentes, base64 inválido, nombre vacío/largo o `inline` sin `contentId` |
-| `EMAIL_ATTACHMENT_TOO_LARGE` | 400 | los adjuntos superan `Limits:MaxAttachmentMB` |
+| `EMAIL_ATTACHMENT_INVALID` | 400 | adjunto con cero o dos fuentes, base64 inválido o vacío, nombre vacío/largo, `inline` sin `contentId`, o File Service rechazó el archivo (tipo, contenido o antivirus; sin el motivo) |
+| `EMAIL_ATTACHMENT_TOO_LARGE` | 400 | los adjuntos superan `Limits:MaxAttachmentMB`, o un archivo base64 supera `FileService:MaxUploadMB` |
 | `TEMPLATE_NOT_FOUND` | 400 | plantilla inexistente o inactiva |
 | `TEMPLATE_DATA_MISSING` | 400 | faltan datos `{{CLAVE}}` (extensión `missingKeys`) |
 
@@ -174,7 +176,7 @@ El asunto de un correo `sensitive` se muestra como `(confidencial)`. Orden: `cre
 | `POST /v1/emails/{id}/cancel` | cancelar uno todavía `Queued` |
 | `GET /v1/whoami` | devuelve la `SourceApp` y permisos de la key (permiso `send`); sirve para probar una key |
 | `GET /health/live` | el proceso responde |
-| `GET /health/ready` | salud: checks `database`, `smtp` (prueba cacheada 30 s), `queue` y `storage` (carpeta de adjuntos accesible y con escritura); JSON del estándar (`status`, `checks.*.status/ms/error`, `queue.oldestPendingSeconds`, `version`); 200 si todo sano, 503 si algo falla. Anónimo, con el límite por IP de `RateLimit:PerIpPerMinute`: `error` trae texto fijo (en `smtp`, `código: mensaje`, ej. `SMTP_AUTH: Error de autenticación…`); el detalle está en Seq |
+| `GET /health/ready` | salud: checks `database`, `smtp` (prueba cacheada 30 s), y `queue` (más `fileservice`); JSON del estándar (`status`, `checks.*.status/ms/error`, `queue.oldestPendingSeconds`, `version`); 200 si todo sano, 503 si algo falla. Anónimo, con el límite por IP de `RateLimit:PerIpPerMinute`: `error` trae texto fijo (en `smtp`, `código: mensaje`, ej. `SMTP_AUTH: Error de autenticación…`); el detalle está en Seq |
 | `GET /docs/` | documentación técnica (sitio estático Astro/Starlight). Anónimo y sin límite por IP |
 | `GET /metrics` | métricas `mail_*` y HTTP para Prometheus. Anónimo, con el límite por IP de `RateLimit:PerIpPerMinute` |
 
@@ -336,16 +338,15 @@ el problema de duplicados documentado en `EVALUACION_ARQUITECTURA.md` §1.3.
 |---|---|
 | `EmailMessage` | id, sourceApp, idempotencyKey (único con sourceApp), templateId, subject, body, layout, signature, sensitive, status, priority, createdAt, nextAttemptAt, attempts, sentAt, correlationId, metadata (JSON) |
 | `EmailRecipient` | messageId, address, kind (to/cc/bcc), status (Pending/Sent/Invalid/Rejected), smtpStatus |
-| `EmailAttachment` | messageId, fileName, contentType, size, inline, contentId, storage (ruta en disco o `fileId`), sha256 y vencimiento (`fileId`) |
+| `EmailAttachment` | messageId, fileName, contentType, size, inline, contentId, `fileId` de File Service, sha256 y vencimiento |
 | `EmailAttempt` | messageId, startedAt, elapsedMs, result, errorCode, errorMessage |
 | `EmailTemplate` | id, key (único), legacyTemplateId, description, subject, html, defaultTo, defaultCc, defaultBcc, active, updatedAt, updatedBy |
 | `ApiClient` | sourceApp, keyHash, permisos (`send` / `admin`), fromAddress, fromName, activo, límites |
 
-Los archivos adjuntos subidos se guardan en disco (`Attachments:Path`) mediante `IAttachmentStore`;
-la tabla solo guarda la referencia. `EmailTemplate` se puebla migrando `dbo.TemplateMail` (misma base).
+csd-mail no guarda archivos: los adjuntos base64 se suben a File Service y la tabla solo guarda la referencia. `EmailTemplate` se puebla migrando `dbo.TemplateMail` (misma base).
 El usuario del servicio solo tiene permisos sobre el esquema `mail`. Scripts: `database/mail/`.
 
-Retención: cuerpo y adjuntos 30 días; metadatos y estados 1 año.
+Retención: cuerpo 30 días y adjuntos marcados como purgados (`PurgedAt`; el archivo lo retiene File Service); metadatos y estados 1 año.
 
 ## 6. Envío y reintentos
 
@@ -400,11 +401,11 @@ sin CC ni BCC, con `[PRUEBA] ` en el asunto y un recuadro con el ambiente y los 
 | `Limits:MaxIdempotencyKeyLength` | 200 | largo máximo de `Idempotency-Key` |
 | `RateLimit:PerIpPerMinute` | 600 | límite por IP y minuto, **por instancia** (≤ 0 = sin límite); con balanceador hay que configurar `ReverseProxy`, si no todas las llamadas comparten IP |
 | `ReverseProxy:KnownProxies`, `ReverseProxy:KnownNetworks` | `[]` | IP exactas y CIDR del balanceador; con valores se habilita `ForwardedHeaders` (`X-Forwarded-For`/`Proto`, un salto) y la restricción por IP, el rate limit y los logs ven la IP real del cliente. Vacías = no se procesan. Un valor inválido corta el arranque. En `KnownNetworks` el prefijo mínimo es `/16` en IPv4 y `/48` en IPv6; una red más amplia también corta el arranque |
-| `Attachments:Path` | `D:\csd-mail\attachments` | carpeta por entorno; la cuenta del servicio necesita escritura. Admite una ruta UNC (`\\servidor\csd-mail\attachments`); con varias instancias es **obligatoria** (carpeta compartida) |
 | `TestMode:RedirectTo` | `qa@…` | **vacío en Producción** (con valor, todo correo se redirige) — reemplaza `Test:RedirectEmailTo` del `App.config` de Tareas; varias direcciones separadas por `;` |
 | `TestMode:MaxRecipients` | 3 | máximo de direcciones de `RedirectTo` que se usan |
 | `FileService:BaseUrl`, `FileService:ApiKey` | `http://ADFS-SERVER:5090`, `dpapi:…` | URL y key de File Service; obligatorias en Production. Vacía en otros ambientes: el check `fileservice` queda `Degraded` y todo `fileId` da `503` |
-| `FileService:AccessTimeoutSeconds`, `FileService:DownloadTimeoutSeconds`, `FileService:RetryWindowMargin` | 10, 60, `01:00:00` | tiempos límite y margen de la ventana de reintentos para validar el vencimiento |
+| `FileService:AccessTimeoutSeconds`, `FileService:DownloadTimeoutSeconds`, `FileService:UploadTimeoutSeconds`, `FileService:RetryWindowMargin` | 10, 60, 60, `01:00:00` | tiempos límite y margen de la ventana de reintentos para validar el vencimiento |
+| `FileService:MaxUploadMB` | 10 | tamaño máximo por archivo base64 (entre 1 y 25); File Service puede tener un límite menor o mayor |
 | `Health:SmtpCacheSeconds`, `Health:SmtpTimeoutSeconds` | 30, 10 | caché de la prueba SMTP de `/health/ready` y su tiempo límite |
 | `Health:FileServiceCacheSeconds` | 30 | caché del check `fileservice` de `/health/ready` |
 | `Health:QueueMaxAgeSeconds` | 900 | antigüedad máxima del correo pendiente más viejo antes de marcar `queue` Unhealthy |
@@ -412,7 +413,7 @@ sin CC ni BCC, con `[PRUEBA] ` en el asunto y un recuadro con el ambiente y los 
 | `Retention:Enabled` | true | `false` apaga el job de limpieza |
 | `Retention:BodyDays` | 30 | cuerpo y adjuntos de los `Sent`, `PartiallySent` y `Cancelled` se borran pasado este plazo (los `Failed` los conservan) |
 | `Retention:RecordDays` | 365 | los registros terminados (incluidos `Failed`) se borran pasado este plazo |
-| `Retention:RunAtHour`, `Retention:BatchSize`, `Retention:OrphanMinAgeHours` | 2, 500, 24 | hora local de la corrida diaria, tamaño de lote y edad mínima de un archivo sin fila para considerarlo huérfano |
+| `Retention:RunAtHour`, `Retention:BatchSize` | 2, 500 | hora local de la corrida diaria y tamaño de lote |
 | `Layout:DefaultSignature` | `Departamento de Sistemas` | firma cuando el pedido no trae `signature`; vacía = sin firma |
 | `Seq:ServerUrl`, `Seq:ApiKey` | `http://seq:5341` | vacío = sin Seq |
 | `Logging:File:Path`, `Logging:File:RetainedDays` | `logs/csd-mail-.log`, 30 | vacío = sin archivo; ruta relativa a la carpeta de la aplicación |
@@ -521,14 +522,13 @@ Servidor SMTP lento o saturado. Bajar `Sending:MaxPerMinute`; revisar `mail_send
 
 | Fecha | Deuda | Motivo | Salida |
 |---|---|---|---|
-| 2026-12-15 | Preparado para varias instancias (sin activar): límite de envío global en SQL, adjuntos en carpeta compartida, retención con candado SQL y `ReverseProxy` | Con un solo nodo todo se comporta igual; el balanceador y la carpeta compartida son infraestructura | Activar siguiendo [despliegue](despliegue.md) §9 |
+| 2026-12-15 | Preparado para varias instancias (sin activar): límite de envío global en SQL, retención con candado SQL y `ReverseProxy` | Con un solo nodo todo se comporta igual; el balanceador es infraestructura | Activar siguiendo [despliegue](despliegue.md) §9 |
 | 2026-12-15 | `/health/ready` y `/metrics` se restringen por IP (`Monitoring:AllowedNetworks`), no por autenticación | Prometheus no manda API key y Kestrel atiende directo | Si se agrega un proxy inverso, configurar `ForwardedHeaders` |
 | 2026-12-15 | Solo HTTP interno (puerto `5080`), sin certificado ni TLS | El servicio es interno: nunca se publica ni sale a internet | La API key y el contenido de los correos viajan sin cifrar en la red interna; si cambia el alcance, volver a HTTPS |
 | 2026-12-11 | `OpenTelemetry.Exporter.Prometheus.AspNetCore` en versión prerelease (`1.21.0-beta.1`) | No existe versión estable | Cambiar a la estable cuando salga (ADR 0005) |
 | 2026-12-14 | El contrato se publica en `/scalar` (Scalar), el estándar dice `/swagger` | .NET 10 trae OpenAPI nativo; Scalar es la interfaz elegida | Desviación menor; actualizar el estándar o aceptarla |
 | 2026-12-14 | Búsqueda por `metadata` sin índice (`JSON_VALUE` sobre `nvarchar(max)`) | Acotada por `SourceApp`, rango de fechas (30 días por defecto) e índice `IX_EmailMessage_SourceApp_CreatedAt` | Columna calculada indexada si hace falta |
 | 2026-12-14 | Envío "al menos una vez": si el proceso cae después de que el SMTP aceptó y antes de guardar, el correo vuelve a `Queued` como huérfano y se reenvía | El envío SMTP y el guardado en BD no son atómicos | Aceptado; evaluar un identificador de mensaje para que el destinatario deduplique |
-| 2026-12-21 | Los adjuntos base64 se siguen guardando en disco (`Attachments:Path`) | ES-19 solo integró `fileId` | ES-20: subirlos a File Service y quitar el disco |
 | 2026-12-21 | `FileService:BaseUrl` acepta `http` también en Production | File Service es interno y no tiene TLS (mismo criterio que csd-mail) | La key y los adjuntos viajan sin cifrar en la red interna; exigir `https` cuando File Service tenga certificado |
 | 2026-12-21 | La carpeta de temporales de adjuntos (`%TEMP%\csd-mail-fs`) solo restringe permisos en Windows | El servicio corre solo en Windows | Si se despliega en Linux, crear la carpeta con modo `700` y los archivos con `600` |
 | 2026-12-21 | `FileServiceBatchCache` vive en `Sending/` aunque usa `Storage/` y `Observability/` | Solo la usa el envío | Moverla a `Storage/` si otro módulo la necesita |
@@ -540,6 +540,7 @@ Servidor SMTP lento o saturado. Bajar `Sending:MaxPerMinute`; revisar `mail_send
 
 | Versión | Fecha | Cambio | ¿Rompe? |
 |---|---|---|---|
+| 1.3.0 | 2026-12-22 | Los adjuntos base64 se suben a File Service (`FileService:MaxUploadMB`, `FileService:UploadTimeoutSeconds`); csd-mail deja de guardar archivos: se eliminan `Attachments:Path`, `Retention:OrphanMinAgeHours` y el check `storage`; script `database/mail/007` | No (el JSON de `/v1/emails` no cambia) |
 | 1.2.0 | 2026-12-21 | Adjuntos por `fileId` de File Service (`/access` al aceptar, descarga y sha256 al enviar); se eliminan `renderId` y `multipart/form-data`; códigos `ATTACHMENT_NOT_FOUND`, `ATTACHMENT_FORBIDDEN`, `ATTACHMENT_EXPIRED`, `EMAIL_ATTACHMENT_EXPIRES_TOO_SOON`, `FILE_SERVICE_UNAVAILABLE`, `ATTACHMENT_CORRUPT`; check `fileservice`; script `database/mail/006` | Sí (`renderId`, `multipart`) |
 | 1.1.0 | 2026-12-15 | Documentación técnica publicada en `/docs/` (`docs-site`, `Docs:Path`) | No |
 | 1.1.0 | 2026-12-15 | Preparado para varias instancias: `Sending:MaxPerMinute` global (contado en SQL), check `storage` en `/health/ready`, candado de retención, `ReverseProxy:KnownProxies`/`KnownNetworks`; índice `IX_EmailAttempt_StartedAt` (script `database/mail/005`) | No |

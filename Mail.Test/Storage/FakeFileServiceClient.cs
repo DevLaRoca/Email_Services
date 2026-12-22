@@ -24,6 +24,21 @@ public sealed class FakeFileServiceClient : IFileServiceClient
     /// Si se define para un fileId, OpenReadAsync devuelve este stream en lugar del contenido (p. ej. uno que se detiene).
     public ConcurrentDictionary<Guid, Func<Stream>> OpenStreams { get; } = new();
 
+    public ConcurrentQueue<FileUploadRequest> Uploads { get; } = new();
+
+    /// Falla de subida por FileName.
+    public ConcurrentDictionary<string, FileServiceException> UploadErrors { get; } = new();
+
+    /// Si se define, toda subida falla con esta excepción.
+    public FileServiceException? UploadFailure { get; set; }
+
+    /// Si se define, reemplaza el resultado de la subida (p. ej. para devolver un sha256 o size distintos).
+    public Func<FileUploadResult, FileUploadResult>? UploadTransform { get; set; }
+
+    public int UploadedFiles => uploadsByKey.Values.Distinct().Count();
+
+    private readonly ConcurrentDictionary<string, Guid> uploadsByKey = new();
+
     public bool ProbeResult { get; set; } = true;
 
     public int ProbeCalls { get; private set; }
@@ -73,6 +88,35 @@ public sealed class FakeFileServiceClient : IFileServiceClient
         return Content.TryGetValue(fileId, out var bytes)
             ? Task.FromResult<Stream>(new MemoryStream(bytes))
             : throw new FileServiceException(FileServiceError.NotFound, 404, "FILE_NOT_FOUND", "no existe");
+    }
+
+    public Task<FileUploadResult> UploadAsync(FileUploadRequest request, CancellationToken ct)
+    {
+        Uploads.Enqueue(request);
+        if (UploadFailure is not null)
+        {
+            throw UploadFailure;
+        }
+
+        if (UploadErrors.TryGetValue(request.FileName, out var error))
+        {
+            throw error;
+        }
+
+        var created = false;
+        var id = uploadsByKey.GetOrAdd(request.IdempotencyKey, _ =>
+        {
+            created = true;
+            return Guid.NewGuid();
+        });
+
+        var bytes = request.Content.ToArray();
+        var sha256 = Sha256Of(bytes);
+        var expiresAt = DateTimeOffset.UtcNow.AddDays(30);
+        Content[id] = bytes;
+        Access[id] = new FileAccessInfo(true, "available", request.FileName, request.ContentType, bytes.Length, sha256, expiresAt, null);
+        var result = new FileUploadResult(id, bytes.Length, sha256, expiresAt, created);
+        return Task.FromResult(UploadTransform is null ? result : UploadTransform(result));
     }
 
     public Task<bool> ProbeAsync(CancellationToken ct)

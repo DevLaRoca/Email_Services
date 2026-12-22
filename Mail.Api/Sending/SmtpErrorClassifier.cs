@@ -6,8 +6,6 @@ using MailKit.Security;
 
 namespace Mail.Api.Sending;
 
-internal sealed class AttachmentUnavailableException(string message) : Exception(message);
-
 internal sealed class AttachmentCorruptException(string message) : Exception(message);
 
 internal sealed class SendingConfigException(string message) : Exception(message);
@@ -41,7 +39,6 @@ public static class SmtpErrorClassifier
         SmtpCommandException { StatusCode: var status } when (int)status is >= 500 and <= 599 => (SendCodes.Rejected, false),
         TimeoutException or OperationCanceledException => (SendCodes.Timeout, true),
         SmtpProtocolException or IOException or SocketException or ServiceNotConnectedException => (SendCodes.Connection, true),
-        AttachmentUnavailableException => (SendCodes.AttachmentUnavailable, false),
         SendingConfigException => (SendCodes.Config, false),
         _ => null,
     };

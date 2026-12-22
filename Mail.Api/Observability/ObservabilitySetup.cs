@@ -24,7 +24,6 @@ public static class ObservabilitySetup
             .AddCheck<DatabaseHealthCheck>("database")
             .AddCheck<SmtpHealthCheck>("smtp")
             .AddCheck<QueueHealthCheck>("queue")
-            .AddCheck<StorageHealthCheck>("storage")
             .AddCheck<FileServiceHealthCheck>("fileservice");
         services.AddOpenTelemetry().WithMetrics(metrics => metrics
             .AddMeter(MailMetrics.MeterName)

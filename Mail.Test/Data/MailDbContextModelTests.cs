@@ -72,7 +72,6 @@ public class MailDbContextModelTests
         Assert.Equal("bcc", kind.ConvertToProvider(RecipientKind.Bcc));
 
         var storage = model.FindEntityType(typeof(EmailAttachment))!.FindProperty(nameof(EmailAttachment.StorageKind))!.GetTypeMapping().Converter!;
-        Assert.Equal("disk", storage.ConvertToProvider(AttachmentStorageKind.Disk));
         Assert.Equal("fileservice", storage.ConvertToProvider(AttachmentStorageKind.FileService));
 
         var status = model.FindEntityType(typeof(EmailMessage))!.FindProperty(nameof(EmailMessage.Status))!.GetTypeMapping().Converter!;

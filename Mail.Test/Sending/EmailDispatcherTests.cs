@@ -22,7 +22,6 @@ namespace Mail.Test.Sending;
 public sealed class EmailDispatcherTests(LocalDbFixture db) : IDisposable
 {
     private const string Skip = "LocalDB no disponible";
-    private readonly string folder = Path.Combine(Path.GetTempPath(), "mail-dispatcher-" + Guid.NewGuid().ToString("N"));
     private readonly Mail.Test.Storage.FakeFileServiceClient fileService = new();
     private readonly Mail.Test.Storage.FakeMeterFactory meters = new();
     private readonly FakeTime time = new(DateTime.UtcNow);
@@ -30,10 +29,6 @@ public sealed class EmailDispatcherTests(LocalDbFixture db) : IDisposable
     public void Dispose()
     {
         meters.Dispose();
-        if (Directory.Exists(folder))
-        {
-            Directory.Delete(folder, true);
-        }
     }
 
     [Fact]
@@ -257,6 +252,24 @@ public sealed class EmailDispatcherTests(LocalDbFixture db) : IDisposable
 
         Assert.Equal(EmailStatus.Sent, (await LoadAsync(id)).Status);
         Assert.Single(sender.Sent);
+    }
+
+    [Fact]
+    public async Task AdjuntoSubidoDesdeBase64_SeEnviaConElContenidoIntegro()
+    {
+        Assert.SkipUnless(db.Available, Skip);
+        byte[] content = [9, 8, 7, 6];
+        var sha256 = Mail.Test.Storage.FakeFileServiceClient.Sha256Of(content);
+        var uploaded = await fileService.UploadAsync(
+            new FileUploadRequest("r.pdf", "application/pdf", content, sha256, "key-1", "tareas-programadas", null), TestContext.Current.CancellationToken);
+        var id = await SeedAsync(customize: e => e.Attachments.Add(FileServiceAttachment(uploaded.FileId, content)));
+        var sender = new FakeSmtpSender();
+
+        await ProcessAsync(id, sender);
+
+        Assert.Equal(EmailStatus.Sent, (await LoadAsync(id)).Status);
+        Assert.Single(sender.Sent);
+        Assert.Equal(uploaded.FileId, Assert.Single(fileService.OpenCalls));
     }
 
     [Fact]
@@ -503,7 +516,7 @@ public sealed class EmailDispatcherTests(LocalDbFixture db) : IDisposable
     private EmailDispatcher NewDispatcher(MailDbContext context, FakeSmtpSender sender, string redirectTo = "", int batchSize = 20, MailMetrics? metrics = null, int maxPerMinute = 0) => new(
         context,
         sender,
-        new MimeMessageFactory(new DiskAttachmentStore(Options.Create(new AttachmentsOptions { Path = folder })), Options.Create(new LayoutOptions())),
+        new MimeMessageFactory(Options.Create(new LayoutOptions())),
         new SendThrottle(Options.Create(new SendingOptions { MaxPerMinute = maxPerMinute })),
         Options.Create(new SmtpOptions { FromAddress = "noreply@dominio.com", FromName = "Correo" }),
         Options.Create(new SendingOptions { BatchSize = batchSize, OrphanMinutes = 10, MaxPerMinute = maxPerMinute }),

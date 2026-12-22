@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Mail.Api.Data;
@@ -14,7 +16,6 @@ namespace Mail.Api.Emails;
 
 public sealed partial class EmailService(
     MailDbContext db,
-    IAttachmentStore store,
     IOptions<LimitsOptions> limits,
     IOptions<FileServiceOptions> fileServiceOptions,
     IFileServiceClient fileService,
@@ -112,10 +113,8 @@ public sealed partial class EmailService(
         }
 
         var metadata = SerializeMetadata(request.Metadata);
-        var attachments = await PrepareAttachmentsAsync(caller, request.Attachments, correlationId, ct).ConfigureAwait(false);
+        var attachments = await PrepareAttachmentsAsync(caller, idempotencyKey, request.Attachments, correlationId, ct).ConfigureAwait(false);
 
-        var batchId = Guid.NewGuid();
-        var saved = new List<string>();
         try
         {
             var message = new EmailMessage
@@ -162,23 +161,11 @@ public sealed partial class EmailService(
                     ContentId = item.ContentId,
                 };
 
-                if (item.FileId is { } fileId)
-                {
-                    entity.StorageKind = AttachmentStorageKind.FileService;
-                    entity.StorageRef = fileId.ToString("D");
-                    entity.SizeBytes = item.Access!.Size;
-                    entity.Sha256 = item.Access.Sha256;
-                    entity.ExpiresAt = item.ExpiresAt;
-                }
-                else
-                {
-                    using var stream = new MemoryStream(item.Bytes!);
-                    var stored = await store.SaveAsync(batchId, i, item.FileName, stream, ct).ConfigureAwait(false);
-                    saved.Add(stored.StorageRef);
-                    entity.StorageKind = AttachmentStorageKind.Disk;
-                    entity.StorageRef = stored.StorageRef;
-                    entity.SizeBytes = stored.SizeBytes;
-                }
+                entity.StorageKind = AttachmentStorageKind.FileService;
+                entity.StorageRef = item.FileId!.Value.ToString("D");
+                entity.SizeBytes = item.Access!.Size;
+                entity.Sha256 = item.Access.Sha256;
+                entity.ExpiresAt = item.ExpiresAt;
 
                 message.Attachments.Add(entity);
             }
@@ -191,7 +178,6 @@ public sealed partial class EmailService(
         }
         catch (DbUpdateException ex) when (ex.InnerException is SqlException { Number: 2601 or 2627 })
         {
-            await DeleteSavedAsync(saved).ConfigureAwait(false);
             db.ChangeTracker.Clear();
             var race = await FindExistingAsync(caller, idempotencyKey, ct).ConfigureAwait(false);
             if (race is null)
@@ -200,11 +186,6 @@ public sealed partial class EmailService(
             }
 
             return new EnqueueResult(false, race.Id, race);
-        }
-        catch
-        {
-            await DeleteSavedAsync(saved).ConfigureAwait(false);
-            throw;
         }
     }
 
@@ -453,11 +434,12 @@ public sealed partial class EmailService(
     }
 
     private async Task<List<PreparedAttachment>> PrepareAttachmentsAsync(
-        EmailCaller caller, IReadOnlyList<EmailAttachmentRequest>? requested, string? correlationId, CancellationToken ct)
+        EmailCaller caller, string idempotencyKey, IReadOnlyList<EmailAttachmentRequest>? requested, string? correlationId, CancellationToken ct)
     {
         var result = new List<PreparedAttachment>();
         var items = requested ?? [];
         var maxBytes = (long)limits.Value.MaxAttachmentMB * 1024 * 1024;
+        var maxUploadBytes = (long)fileServiceOptions.Value.MaxUploadMB * 1024 * 1024;
         long total = 0;
 
         foreach (var item in items)
@@ -486,8 +468,14 @@ public sealed partial class EmailService(
 
             if (!hasBase64)
             {
-                result.Add(new PreparedAttachment(name ?? "", item.ContentType ?? "", item.Inline, item.ContentId, null, item.FileId, null, null));
+                result.Add(new PreparedAttachment(name ?? "", item.ContentType ?? "", item.Inline, item.ContentId, null, item.FileId, null, null, null));
                 continue;
+            }
+
+            // Antes de decodificar: un adjunto que seguro supera el límite no llega a ocupar memoria.
+            if (MinDecodedLength(item.ContentBase64!) > maxUploadBytes)
+            {
+                throw Bad(EmailCodes.AttachmentTooLarge, $"El adjunto '{name}' supera el tamaño máximo por archivo");
             }
 
             byte[] bytes;
@@ -500,17 +488,80 @@ public sealed partial class EmailService(
                 throw Bad(EmailCodes.AttachmentInvalid, $"El adjunto '{name}' no es base64 válido");
             }
 
+            if (bytes.Length > maxUploadBytes)
+            {
+                throw Bad(EmailCodes.AttachmentTooLarge, $"El adjunto '{name}' supera el tamaño máximo por archivo");
+            }
+
+            if (bytes.Length == 0)
+            {
+                throw Bad(EmailCodes.AttachmentInvalid, $"El adjunto '{name}' está vacío");
+            }
+
             total += bytes.Length;
             EnsureSize(total, maxBytes);
             var contentType = !string.IsNullOrWhiteSpace(item.ContentType) ? item.ContentType : DefaultContentType(name!);
-            result.Add(new PreparedAttachment(name!, contentType, item.Inline, item.ContentId, bytes, null, null, null));
+            var sha256 = Convert.ToHexStringLower(SHA256.HashData(bytes));
+            result.Add(new PreparedAttachment(name!, contentType, item.Inline, item.ContentId, bytes, null, null, null, sha256));
         }
 
-        if (result.All(a => a.FileId is null))
+        if (result.Any(a => a.FileId is not null))
         {
-            return result;
+            await CheckFileIdsAsync(caller, result, total, maxBytes, correlationId, ct).ConfigureAwait(false);
         }
 
+        for (var i = 0; i < result.Count; i++)
+        {
+            if (result[i].Bytes is not null)
+            {
+                result[i] = await UploadAsync(caller, idempotencyKey, i, result[i], correlationId, ct).ConfigureAwait(false);
+            }
+        }
+
+        return result;
+    }
+
+    private async Task<PreparedAttachment> UploadAsync(
+        EmailCaller caller, string idempotencyKey, int index, PreparedAttachment current, string? correlationId, CancellationToken ct)
+    {
+        var sha256 = current.LocalSha256!;
+        var key = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(
+            $"{caller.SourceApp}\n{idempotencyKey}\n{index}\n{sha256}\n{current.FileName}\n{current.ContentType}")));
+        var request = new FileUploadRequest(current.FileName, current.ContentType, current.Bytes!, sha256, key, caller.SourceApp, correlationId);
+
+        FileUploadResult uploaded;
+        try
+        {
+            uploaded = await fileService.UploadAsync(request, ct).ConfigureAwait(false);
+        }
+        catch (FileServiceException ex)
+        {
+            if (ex.Error == FileServiceError.Rejected)
+            {
+                LogAttachmentRejected(logger, $"#{index}", caller.SourceApp, $"HTTP {ex.HttpStatus} {ex.Code} {ex.Detail}".TrimEnd());
+            }
+
+            throw ex.Error switch
+            {
+                FileServiceError.TooLarge => Bad(EmailCodes.AttachmentTooLarge, "El adjunto supera el tamaño máximo por archivo"),
+                FileServiceError.Rejected => Bad(EmailCodes.AttachmentInvalid, "File Service no aceptó el adjunto"),
+                _ => Unavailable(ex),
+            };
+        }
+
+        if (uploaded.Size != current.Bytes!.Length || !string.Equals(uploaded.Sha256, sha256, StringComparison.Ordinal))
+        {
+            throw Unavailable(new FileServiceException(
+                FileServiceError.Misconfigured, 200, null, "La respuesta de la subida no coincide con el archivo enviado"));
+        }
+
+        var access = new FileAccessInfo(true, "available", current.FileName, current.ContentType, uploaded.Size, sha256, uploaded.ExpiresAt, null);
+        return current with { FileId = uploaded.FileId, Access = access, ExpiresAt = uploaded.ExpiresAt?.UtcDateTime };
+    }
+
+    private async Task CheckFileIdsAsync(
+        EmailCaller caller, List<PreparedAttachment> result, long total, long maxBytes, string? correlationId, CancellationToken ct)
+    {
         if (!SourceAppPattern().IsMatch(caller.SourceApp))
         {
             throw Bad(EmailCodes.AttachmentForbidden, "La aplicación de origen no puede referenciar archivos de File Service");
@@ -551,8 +602,6 @@ public sealed partial class EmailService(
             EnsureSize(total, maxBytes);
             result[i] = current with { FileName = name, ContentType = contentType, Access = access, ExpiresAt = expires?.UtcDateTime };
         }
-
-        return result;
     }
 
     private async Task<FileAccessInfo> CheckAccessAsync(Guid fileId, string app, DateTimeOffset limit, string? correlationId, CancellationToken ct)
@@ -567,7 +616,7 @@ public sealed partial class EmailService(
             if (ex.Error is FileServiceError.NotFound or FileServiceError.Forbidden or FileServiceError.InvalidRequest or FileServiceError.Expired)
             {
                 // La respuesta al consumidor es un código fijo: el motivo que dio File Service solo queda en el log.
-                LogAttachmentRejected(logger, fileId, app, $"HTTP {ex.HttpStatus} {ex.Code}");
+                LogAttachmentRejected(logger, fileId.ToString("D"), app, $"HTTP {ex.HttpStatus} {ex.Code}");
             }
 
             throw ex.Error switch
@@ -581,7 +630,7 @@ public sealed partial class EmailService(
 
         if (!access.Allowed || access.Status != "available")
         {
-            LogAttachmentRejected(logger, fileId, app, $"allowed={access.Allowed} status={access.Status}");
+            LogAttachmentRejected(logger, fileId.ToString("D"), app, $"allowed={access.Allowed} status={access.Status}");
         }
 
         if (!access.Allowed)
@@ -631,14 +680,30 @@ public sealed partial class EmailService(
     [GeneratedRegex("^[a-z0-9-]{3,40}$")]
     private static partial Regex SourceAppPattern();
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "File Service rechazó el adjunto {FileId} para la app {SourceApp}: {Reason}")]
-    private static partial void LogAttachmentRejected(ILogger logger, Guid fileId, string sourceApp, string reason);
+    [LoggerMessage(Level = LogLevel.Warning, Message = "File Service rechazó el adjunto {Attachment} para la app {SourceApp}: {Reason}")]
+    private static partial void LogAttachmentRejected(ILogger logger, string attachment, string sourceApp, string reason);
 
-    [LoggerMessage(Level = LogLevel.Error, Message = "File Service mal configurado en csd-mail al validar un adjunto")]
+    [LoggerMessage(Level = LogLevel.Error, Message = "File Service mal configurado en csd-mail al validar o subir un adjunto")]
     private static partial void LogFileServiceMisconfigured(ILogger logger, Exception ex);
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "File Service no disponible al validar un adjunto")]
+    [LoggerMessage(Level = LogLevel.Warning, Message = "File Service no disponible al validar o subir un adjunto")]
     private static partial void LogFileServiceUnavailable(ILogger logger, Exception ex);
+
+    /// Cota inferior del tamaño decodificado: cuenta solo caracteres que no son espacio (Convert.FromBase64String
+    /// ignora los espacios y saltos de línea) y descuenta el relleno máximo (2 bytes).
+    private static long MinDecodedLength(string base64)
+    {
+        long significant = 0;
+        foreach (var c in base64)
+        {
+            if (!char.IsWhiteSpace(c))
+            {
+                significant++;
+            }
+        }
+
+        return (significant * 3 / 4) - 2;
+    }
 
     private static void EnsureSize(long total, long maxBytes)
     {
@@ -648,16 +713,30 @@ public sealed partial class EmailService(
         }
     }
 
-    private static string DefaultContentType(string fileName) =>
-        fileName.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase) ? "application/pdf" : "application/octet-stream";
-
-    private async Task DeleteSavedAsync(List<string> saved)
+    private static readonly Dictionary<string, string> ContentTypesByExtension = new(StringComparer.OrdinalIgnoreCase)
     {
-        foreach (var storageRef in saved)
-        {
-            await store.DeleteAsync(storageRef, CancellationToken.None).ConfigureAwait(false);
-        }
-    }
+        [".pdf"] = "application/pdf",
+        [".png"] = "image/png",
+        [".jpg"] = "image/jpeg",
+        [".jpeg"] = "image/jpeg",
+        [".gif"] = "image/gif",
+        [".webp"] = "image/webp",
+        [".tif"] = "image/tiff",
+        [".tiff"] = "image/tiff",
+        [".txt"] = "text/plain",
+        [".csv"] = "text/csv",
+        [".xlsx"] = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        [".xls"] = "application/vnd.ms-excel",
+        [".docx"] = "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        [".doc"] = "application/msword",
+        [".rtf"] = "application/rtf",
+        [".zip"] = "application/zip",
+        [".xml"] = "application/xml",
+        [".json"] = "application/json",
+    };
+
+    private static string DefaultContentType(string fileName) =>
+        ContentTypesByExtension.GetValueOrDefault(Path.GetExtension(fileName), "application/octet-stream");
 
     private static MailApiException Bad(string code, string title, IReadOnlyDictionary<string, object?>? extensions = null) =>
         new(StatusCodes.Status400BadRequest, code, title, extensions);
@@ -672,5 +751,5 @@ public sealed partial class EmailService(
     private static partial void LogEnqueued(ILogger logger, Guid emailId, string sourceApp);
 
     private sealed record PreparedAttachment(
-        string FileName, string ContentType, bool Inline, string? ContentId, byte[]? Bytes, Guid? FileId, FileAccessInfo? Access, DateTime? ExpiresAt = null);
+        string FileName, string ContentType, bool Inline, string? ContentId, byte[]? Bytes, Guid? FileId, FileAccessInfo? Access, DateTime? ExpiresAt = null, string? LocalSha256 = null);
 }

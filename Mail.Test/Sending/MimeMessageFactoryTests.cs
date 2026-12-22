@@ -9,15 +9,12 @@ namespace Mail.Test.Sending;
 
 public sealed class MimeMessageFactoryTests : IDisposable
 {
-    private readonly string folder = Path.Combine(Path.GetTempPath(), "mail-factory-" + Guid.NewGuid().ToString("N"));
-    private readonly DiskAttachmentStore store;
     private readonly Mail.Test.Storage.FakeFileServiceClient fileService = new();
     private readonly FileServiceBatchCache cache;
     private readonly Mail.Test.Storage.FakeMeterFactory meters = new();
 
     public MimeMessageFactoryTests()
     {
-        store = new DiskAttachmentStore(Options.Create(new AttachmentsOptions { Path = folder }));
         cache = new FileServiceBatchCache(fileService, Options.Create(new Mail.Api.Storage.FileServiceOptions()), new Mail.Api.Observability.MailMetrics(meters), Microsoft.Extensions.Logging.Abstractions.NullLogger<FileServiceBatchCache>.Instance);
     }
 
@@ -25,14 +22,10 @@ public sealed class MimeMessageFactoryTests : IDisposable
     {
         cache.DisposeAsync().AsTask().GetAwaiter().GetResult();
         meters.Dispose();
-        if (Directory.Exists(folder))
-        {
-            Directory.Delete(folder, true);
-        }
     }
 
-    private MimeMessageFactory NewFactory(string defaultSignature = "Departamento de Sistemas") =>
-        new(store, Options.Create(new LayoutOptions { DefaultSignature = defaultSignature }));
+    private static MimeMessageFactory NewFactory(string defaultSignature = "Departamento de Sistemas") =>
+        new(Options.Create(new LayoutOptions { DefaultSignature = defaultSignature }));
 
     private static TestModeResult Plain(EmailMessage email) => new(
         false, email.Subject, email.Recipients.Select(r => (r.Address, r.Kind)).ToList(), null);
@@ -48,13 +41,6 @@ public sealed class MimeMessageFactoryTests : IDisposable
             new EmailRecipient { Address = "b@dominio.com", Kind = RecipientKind.Bcc },
         ],
     };
-
-    private async Task<string> SaveAsync(string name)
-    {
-        using var content = new MemoryStream(Encoding.UTF8.GetBytes("contenido"));
-        var saved = await store.SaveAsync(Guid.NewGuid(), 0, name, content, TestContext.Current.CancellationToken);
-        return saved.StorageRef;
-    }
 
     [Fact]
     public async Task Build_ArmaRemitenteDestinatariosYAsunto()
@@ -77,8 +63,9 @@ public sealed class MimeMessageFactoryTests : IDisposable
     public async Task Build_AdjuntoEInline_VanEnSuLugar()
     {
         var email = NewEmail();
-        email.Attachments.Add(new EmailAttachment { FileName = "a.txt", ContentType = "text/plain", StorageKind = AttachmentStorageKind.Disk, StorageRef = await SaveAsync("a.txt") });
-        email.Attachments.Add(new EmailAttachment { FileName = "logo.png", ContentType = "image/png", Inline = true, ContentId = "logo1", StorageKind = AttachmentStorageKind.Disk, StorageRef = await SaveAsync("logo.png") });
+        var content = Encoding.UTF8.GetBytes("contenido");
+        email.Attachments.Add(FileServiceAttachment(fileService.AddFile(content, "a.txt", "text/plain"), content, name: "a.txt", contentType: "text/plain"));
+        email.Attachments.Add(FileServiceAttachment(fileService.AddFile(content, "logo.png", "image/png"), content, inline: true, name: "logo.png", contentType: "image/png", contentId: "logo1"));
 
         using var message = await NewFactory().BuildAsync(email, "from@dominio.com", null, Plain(email), cache, TestContext.Current.CancellationToken);
 
@@ -93,15 +80,6 @@ public sealed class MimeMessageFactoryTests : IDisposable
         Assert.NotNull(attachment.Content);
         attachment.Content.DecodeTo(decoded, TestContext.Current.CancellationToken);
         Assert.Equal("contenido", Encoding.UTF8.GetString(decoded.ToArray()));
-    }
-
-    [Fact]
-    public async Task Build_ArchivoInexistente_Lanza()
-    {
-        var email = NewEmail();
-        email.Attachments.Add(new EmailAttachment { FileName = "x.txt", ContentType = "text/plain", StorageKind = AttachmentStorageKind.Disk, StorageRef = "2026/12/no-existe.txt" });
-
-        await Assert.ThrowsAsync<AttachmentUnavailableException>(() => NewFactory().BuildAsync(email, "from@dominio.com", null, Plain(email), cache, TestContext.Current.CancellationToken));
     }
 
     [Fact]
@@ -130,15 +108,16 @@ public sealed class MimeMessageFactoryTests : IDisposable
         Assert.Equal("<p>Hola</p>", message.HtmlBody);
     }
 
-    private static EmailAttachment FileServiceAttachment(Guid id, byte[] content, string? sha256 = null, bool inline = false) => new()
+    private static EmailAttachment FileServiceAttachment(
+        Guid id, byte[] content, string? sha256 = null, bool inline = false, string name = "r.pdf", string contentType = "application/pdf", string? contentId = null) => new()
     {
-        FileName = "r.pdf",
-        ContentType = "application/pdf",
+        FileName = name,
+        ContentType = contentType,
         StorageKind = AttachmentStorageKind.FileService,
         StorageRef = id.ToString("D"),
         Sha256 = sha256 ?? Mail.Test.Storage.FakeFileServiceClient.Sha256Of(content),
         Inline = inline,
-        ContentId = inline ? "logo" : null,
+        ContentId = inline ? contentId ?? "logo" : null,
     };
 
     [Fact]

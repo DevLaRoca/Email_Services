@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text;
+using System.Text.Json;
 using Mail.Api.Emails;
 using Mail.Api.Storage;
 using Microsoft.Extensions.Configuration;
@@ -36,6 +37,7 @@ public sealed class FileServiceClientTests
             ApiKey = TestApiKey,
             AccessTimeoutSeconds = timeoutSeconds,
             DownloadTimeoutSeconds = timeoutSeconds,
+            UploadTimeoutSeconds = timeoutSeconds,
         }), NullLogger<FileServiceClient>.Instance);
 
     [Fact]
@@ -242,5 +244,154 @@ public sealed class FileServiceClientTests
         var handler = new StubHandler((_, _) => throw new HttpRequestException("caído"));
 
         Assert.False(await NewClient(handler).ProbeAsync(TestContext.Current.CancellationToken));
+    }
+
+    private sealed record CapturedPart(string Name, string? FileName, string? ContentType, string Text);
+
+    private static FileUploadRequest NewUpload(string? correlationId = "corr-1") => new(
+        "a.pdf", "application/pdf", new byte[] { 1, 2, 3 }, new string('a', 64), "key-1", "tareas-programadas", correlationId);
+
+    private static StubHandler UploadHandler(List<CapturedPart> parts, Func<HttpResponseMessage> response) => new(async (request, ct) =>
+    {
+        foreach (var part in Assert.IsType<MultipartFormDataContent>(request.Content))
+        {
+            parts.Add(new CapturedPart(
+                part.Headers.ContentDisposition!.Name!.Trim('"'),
+                part.Headers.ContentDisposition.FileName,
+                part.Headers.ContentType?.MediaType,
+                await part.ReadAsStringAsync(ct)));
+        }
+
+        return response();
+    });
+
+    [Theory]
+    [InlineData(201, true)]
+    [InlineData(200, false)]
+    public async Task Upload_EnviaMultipartConMetadataPrimero_YParseaLaRespuesta(int status, bool created)
+    {
+        var parts = new List<CapturedPart>();
+        var handler = UploadHandler(parts, () => Json((HttpStatusCode)status, $$"""
+            { "fileId": "{{FileId}}", "size": 3, "sha256": "{{new string('A', 64)}}", "expiresAt": "2027-01-20T12:00:05Z" }
+            """));
+
+        var result = await NewClient(handler).UploadAsync(NewUpload(), TestContext.Current.CancellationToken);
+
+        Assert.Equal(FileId, result.FileId);
+        Assert.Equal(3, result.Size);
+        Assert.Equal(new string('a', 64), result.Sha256);
+        Assert.Equal(created, result.Created);
+        Assert.Equal(DateTimeOffset.Parse("2027-01-20T12:00:05Z", System.Globalization.CultureInfo.InvariantCulture), result.ExpiresAt);
+
+        var request = Assert.Single(handler.Requests);
+        Assert.Equal(HttpMethod.Post, request.Method);
+        Assert.Equal("http://fs.test:5090/v1/files", request.RequestUri!.ToString());
+        Assert.Equal(TestApiKey, Assert.Single(request.Headers.GetValues("X-Api-Key")));
+        Assert.Equal("key-1", Assert.Single(request.Headers.GetValues("Idempotency-Key")));
+        Assert.Equal("corr-1", Assert.Single(request.Headers.GetValues("X-Correlation-Id")));
+
+        Assert.Equal(["metadata", "file"], parts.Select(p => p.Name));
+        Assert.Equal("application/json", parts[0].ContentType);
+        using var metadata = JsonDocument.Parse(parts[0].Text);
+        Assert.Equal(
+            ["contentType", "expectedSha256", "fileName", "retention", "tags"],
+            metadata.RootElement.EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal));
+        Assert.Equal("a.pdf", metadata.RootElement.GetProperty("fileName").GetString());
+        Assert.Equal("application/pdf", metadata.RootElement.GetProperty("contentType").GetString());
+        Assert.Equal("standard", metadata.RootElement.GetProperty("retention").GetString());
+        Assert.Equal(new string('a', 64), metadata.RootElement.GetProperty("expectedSha256").GetString());
+        var tags = metadata.RootElement.GetProperty("tags");
+        // Solo "source": File Service rechaza claves de tag en camelCase (como "sourceApp").
+        Assert.Equal(["source"], tags.EnumerateObject().Select(p => p.Name).ToArray());
+        Assert.Equal("mail-service", tags.GetProperty("source").GetString());
+        Assert.Equal("a.pdf", parts[1].FileName?.Trim('"'));
+        Assert.Equal("application/pdf", parts[1].ContentType);
+    }
+
+    [Fact]
+    public async Task Upload_SinCorrelationId_NoEnviaElHeader()
+    {
+        var handler = UploadHandler([], () => Json(HttpStatusCode.Created, $$"""{ "fileId": "{{FileId}}", "size": 3, "sha256": "x" }"""));
+
+        await NewClient(handler).UploadAsync(NewUpload(null), TestContext.Current.CancellationToken);
+
+        Assert.False(handler.Requests[0].Headers.Contains("X-Correlation-Id"));
+    }
+
+    [Fact]
+    public async Task Upload_400ConErrores_GuardaElDetalleParaElLog()
+    {
+        var handler = UploadHandler([], () => Json(HttpStatusCode.BadRequest,
+            """{ "code": "VALIDATION_FAILED", "errors": { "tags.sourceApp": ["Clave de tag inválida."] } }"""));
+
+        var ex = await Assert.ThrowsAsync<FileServiceException>(() => NewClient(handler).UploadAsync(NewUpload(), TestContext.Current.CancellationToken));
+
+        Assert.Equal(FileServiceError.Rejected, ex.Error);
+        Assert.Contains("tags.sourceApp", ex.Detail, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(400, "IDEMPOTENCY_KEY_REQUIRED", FileServiceError.Misconfigured)]
+    [InlineData(400, "METADATA_MUST_PRECEDE_FILE", FileServiceError.Misconfigured)]
+    [InlineData(400, "RETENTION_INVALID", FileServiceError.Misconfigured)]
+    [InlineData(400, "VALIDATION_FAILED", FileServiceError.Rejected)]
+    [InlineData(400, "FILE_EMPTY", FileServiceError.Rejected)]
+    [InlineData(401, "AUTH_INVALID", FileServiceError.Misconfigured)]
+    [InlineData(403, "AUTH_SCOPE_MISSING", FileServiceError.Misconfigured)]
+    [InlineData(403, "RETENTION_FORBIDDEN", FileServiceError.Misconfigured)]
+    [InlineData(409, "IDEMPOTENCY_IN_PROGRESS", FileServiceError.Unavailable)]
+    [InlineData(409, "IDEMPOTENCY_CONFLICT", FileServiceError.Misconfigured)]
+    [InlineData(413, "FILE_TOO_LARGE", FileServiceError.TooLarge)]
+    [InlineData(415, "FILE_TYPE_NOT_ALLOWED", FileServiceError.Rejected)]
+    [InlineData(422, "FILE_INFECTED", FileServiceError.Rejected)]
+    [InlineData(422, "FILE_CHECKSUM_MISMATCH", FileServiceError.Unavailable)]
+    [InlineData(429, "X", FileServiceError.Unavailable)]
+    [InlineData(500, "X", FileServiceError.Unavailable)]
+    [InlineData(503, "X", FileServiceError.Unavailable)]
+    [InlineData(404, "X", FileServiceError.Misconfigured)]
+    [InlineData(302, "X", FileServiceError.Misconfigured)]
+    public async Task Upload_HttpDeError_SeMapea(int status, string code, FileServiceError expected)
+    {
+        var handler = UploadHandler([], () => Json((HttpStatusCode)status, $$"""{ "code": "{{code}}" }"""));
+
+        var ex = await Assert.ThrowsAsync<FileServiceException>(() => NewClient(handler).UploadAsync(NewUpload(), TestContext.Current.CancellationToken));
+
+        Assert.Equal(expected, ex.Error);
+        Assert.Equal(status, ex.HttpStatus);
+        Assert.Equal(code, ex.Code);
+    }
+
+    [Fact]
+    public async Task Upload_RespuestaIlegibleOSinFileId_EsUnavailable()
+    {
+        var handler = UploadHandler([], () => Json(HttpStatusCode.Created, """{ "size": 3 }"""));
+
+        var ex = await Assert.ThrowsAsync<FileServiceException>(() => NewClient(handler).UploadAsync(NewUpload(), TestContext.Current.CancellationToken));
+
+        Assert.Equal(FileServiceError.Unavailable, ex.Error);
+    }
+
+    [Fact]
+    public async Task Upload_Timeout_EsUnavailable()
+    {
+        var handler = new StubHandler(async (_, ct) =>
+        {
+            await Task.Delay(Timeout.Infinite, ct);
+            return new HttpResponseMessage(HttpStatusCode.OK);
+        });
+
+        var ex = await Assert.ThrowsAsync<FileServiceException>(() => NewClient(handler, timeoutSeconds: 1).UploadAsync(NewUpload(), TestContext.Current.CancellationToken));
+
+        Assert.Equal(FileServiceError.Unavailable, ex.Error);
+    }
+
+    [Fact]
+    public async Task Upload_ErrorDeRed_EsUnavailable()
+    {
+        var handler = new StubHandler((_, _) => throw new HttpRequestException("sin ruta"));
+
+        var ex = await Assert.ThrowsAsync<FileServiceException>(() => NewClient(handler).UploadAsync(NewUpload(), TestContext.Current.CancellationToken));
+
+        Assert.Equal(FileServiceError.Unavailable, ex.Error);
     }
 }

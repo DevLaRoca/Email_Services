@@ -16,9 +16,7 @@ public static class EmailsSetup
     public static IServiceCollection AddMailEmails(this IServiceCollection services, IConfiguration configuration)
     {
         services.Configure<LimitsOptions>(configuration.GetSection("Limits"));
-        services.Configure<AttachmentsOptions>(configuration.GetSection("Attachments"));
         services.AddScoped<IEmailService, EmailService>();
-        services.AddSingleton<IAttachmentStore, DiskAttachmentStore>();
 
         services.AddOptions<FileServiceOptions>().Bind(configuration.GetSection("FileService")).ValidateOnStart();
         services.AddSingleton<IValidateOptions<FileServiceOptions>, FileServiceOptionsValidator>();

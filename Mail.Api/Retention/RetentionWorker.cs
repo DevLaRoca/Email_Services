@@ -39,7 +39,7 @@ public sealed partial class RetentionWorker(
                         try
                         {
                             var result = await scope.ServiceProvider.GetRequiredService<RetentionJob>().RunAsync(stoppingToken).ConfigureAwait(false);
-                            LogResult(logger, result.BodiesPurged, result.AttachmentsPurged, result.RecordsDeleted, result.OrphanFilesDeleted);
+                            LogResult(logger, result.BodiesPurged, result.AttachmentsPurged, result.RecordsDeleted);
                         }
                         finally
                         {
@@ -87,8 +87,8 @@ public sealed partial class RetentionWorker(
     [LoggerMessage(Level = LogLevel.Warning, Message = "Limpieza de retención desactivada")]
     private static partial void LogDisabled(ILogger logger);
 
-    [LoggerMessage(Level = LogLevel.Information, Message = "Limpieza de retención: cuerpos {Bodies}, adjuntos {Attachments}, registros {Records}, archivos huérfanos {Orphans}")]
-    private static partial void LogResult(ILogger logger, int bodies, int attachments, int records, int orphans);
+    [LoggerMessage(Level = LogLevel.Information, Message = "Limpieza de retención: cuerpos {Bodies}, adjuntos {Attachments}, registros {Records}")]
+    private static partial void LogResult(ILogger logger, int bodies, int attachments, int records);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Retención en curso en otra instancia; se omite")]
     private static partial void LogSkipped(ILogger logger);

@@ -8,6 +8,8 @@ public sealed class FileServiceOptions
     public string ApiKey { get; set; } = "";
     public int AccessTimeoutSeconds { get; set; } = 10;
     public int DownloadTimeoutSeconds { get; set; } = 60;
+    public int UploadTimeoutSeconds { get; set; } = 60;
+    public int MaxUploadMB { get; set; } = 10;
     public TimeSpan RetryWindowMargin { get; set; } = TimeSpan.FromHours(1);
 }
 
@@ -15,6 +17,11 @@ public sealed class FileServiceOptionsValidator(IHostEnvironment environment) : 
 {
     public ValidateOptionsResult Validate(string? name, FileServiceOptions options)
     {
+        if (options.MaxUploadMB is < 1 or > 25)
+        {
+            return ValidateOptionsResult.Fail("FileService:MaxUploadMB debe estar entre 1 y 25");
+        }
+
         if (!environment.IsProduction())
         {
             return ValidateOptionsResult.Success;

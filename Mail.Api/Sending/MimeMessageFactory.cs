@@ -5,10 +5,9 @@ using MimeKit;
 
 namespace Mail.Api.Sending;
 
-public sealed class MimeMessageFactory(IAttachmentStore store, IOptions<LayoutOptions> layout)
+public sealed class MimeMessageFactory(IOptions<LayoutOptions> layout)
 {
-    /// Lanza AttachmentUnavailableException si un adjunto de disco no existe, FileServiceException si File Service
-    /// falla y AttachmentCorruptException si el sha256 descargado no coincide.
+    /// Lanza FileServiceException si File Service falla y AttachmentCorruptException si el sha256 descargado no coincide.
     public async Task<MimeMessage> BuildAsync(EmailMessage email, string fromAddress, string? fromName, TestModeResult routing,
         FileServiceBatchCache cache, CancellationToken ct)
     {
@@ -39,26 +38,14 @@ public sealed class MimeMessageFactory(IAttachmentStore store, IOptions<LayoutOp
         {
             foreach (var attachment in email.Attachments)
             {
-                Stream content;
-                ContentType fallbackType;
-                if (attachment.StorageKind == AttachmentStorageKind.Disk)
-                {
-                    content = store.OpenRead(attachment.StorageRef)
-                        ?? throw new AttachmentUnavailableException("Adjunto no disponible");
-                    fallbackType = new ContentType("application", "octet-stream");
-                }
-                else
-                {
-                    var tempPath = await cache.GetAsync(
-                        Guid.Parse(attachment.StorageRef), attachment.Sha256 ?? "", attachment.SizeBytes, email.CorrelationId, ct).ConfigureAwait(false);
-                    content = new FileStream(tempPath, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, useAsync: true);
-                    fallbackType = new ContentType("application", "octet-stream");
-                }
+                var tempPath = await cache.GetAsync(
+                    Guid.Parse(attachment.StorageRef), attachment.Sha256 ?? "", attachment.SizeBytes, email.CorrelationId, ct).ConfigureAwait(false);
+                var content = new FileStream(tempPath, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, useAsync: true);
 
                 // MimeKit copia el contenido al agregar el adjunto: el archivo se cierra enseguida,
                 // sin dejar el handle abierto hasta que el GC lo libere.
                 await using var stream = content;
-                var contentType = ContentType.TryParse(attachment.ContentType, out var parsed) ? parsed : fallbackType;
+                var contentType = ContentType.TryParse(attachment.ContentType, out var parsed) ? parsed : new ContentType("application", "octet-stream");
                 if (attachment.Inline)
                 {
                     var resource = builder.LinkedResources.Add(attachment.FileName, stream, contentType, ct);

@@ -44,7 +44,6 @@ public class SmtpErrorClassifierTests
     [Fact]
     public void ExcepcionesPropias_SonPermanentes()
     {
-        Assert.Equal((SendCodes.AttachmentUnavailable, false), SmtpErrorClassifier.Classify(new AttachmentUnavailableException("x")));
         Assert.Equal((SendCodes.Config, false), SmtpErrorClassifier.Classify(new SendingConfigException("x")));
     }
 
