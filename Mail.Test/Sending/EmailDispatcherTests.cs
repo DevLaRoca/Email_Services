@@ -23,11 +23,13 @@ public sealed class EmailDispatcherTests(LocalDbFixture db) : IDisposable
 {
     private const string Skip = "LocalDB no disponible";
     private readonly string folder = Path.Combine(Path.GetTempPath(), "mail-dispatcher-" + Guid.NewGuid().ToString("N"));
-    private readonly FakeReportFileSource reports = new();
+    private readonly Mail.Test.Storage.FakeFileServiceClient fileService = new();
+    private readonly Mail.Test.Storage.FakeMeterFactory meters = new();
     private readonly FakeTime time = new(DateTime.UtcNow);
 
     public void Dispose()
     {
+        meters.Dispose();
         if (Directory.Exists(folder))
         {
             Directory.Delete(folder, true);
@@ -217,17 +219,20 @@ public sealed class EmailDispatcherTests(LocalDbFixture db) : IDisposable
         Assert.All(email.Recipients, r => Assert.Equal("modo prueba: redirigido", r.SmtpStatus));
     }
 
+    private static EmailAttachment FileServiceAttachment(Guid id, byte[] content, string? sha256 = null) => new()
+    {
+        FileName = "r.pdf",
+        ContentType = "application/pdf",
+        StorageKind = AttachmentStorageKind.FileService,
+        StorageRef = id.ToString("D"),
+        Sha256 = sha256 ?? Mail.Test.Storage.FakeFileServiceClient.Sha256Of(content),
+    };
+
     [Fact]
-    public async Task AdjuntoReport_FallaConAttachmentUnavailable()
+    public async Task AdjuntoFileServiceInexistente_FallaConAttachmentNotFound()
     {
         Assert.SkipUnless(db.Available, Skip);
-        var id = await SeedAsync(customize: e => e.Attachments.Add(new EmailAttachment
-        {
-            FileName = "r.pdf",
-            ContentType = "application/pdf",
-            StorageKind = AttachmentStorageKind.Report,
-            StorageRef = "render-1",
-        }));
+        var id = await SeedAsync(customize: e => e.Attachments.Add(FileServiceAttachment(Guid.NewGuid(), [1])));
         var sender = new FakeSmtpSender();
 
         await ProcessAsync(id, sender);
@@ -235,16 +240,17 @@ public sealed class EmailDispatcherTests(LocalDbFixture db) : IDisposable
         var email = await LoadAsync(id);
         Assert.Equal(EmailStatus.Failed, email.Status);
         Assert.Null(email.SendingStartedAt);
-        Assert.Equal(SendCodes.AttachmentUnavailable, email.LastErrorCode);
+        Assert.Equal(SendCodes.AttachmentNotFound, email.LastErrorCode);
         Assert.Empty(sender.Sent);
     }
 
     [Fact]
-    public async Task AdjuntoReportEncontrado_SeEnvia()
+    public async Task AdjuntoFileServiceEncontrado_SeEnvia()
     {
         Assert.SkipUnless(db.Available, Skip);
-        reports.Reports["render-1"] = [1, 2, 3];
-        var id = await SeedAsync(customize: e => e.Attachments.Add(ReportAttachment()));
+        byte[] content = [1, 2, 3];
+        var fileId = fileService.AddFile(content);
+        var id = await SeedAsync(customize: e => e.Attachments.Add(FileServiceAttachment(fileId, content)));
         var sender = new FakeSmtpSender();
 
         await ProcessAsync(id, sender);
@@ -254,11 +260,11 @@ public sealed class EmailDispatcherTests(LocalDbFixture db) : IDisposable
     }
 
     [Fact]
-    public async Task AdjuntoReportOrigenCaido_VuelveAQueued()
+    public async Task AdjuntoFileServiceCaido_VuelveAQueued()
     {
         Assert.SkipUnless(db.Available, Skip);
-        reports.Unavailable = true;
-        var id = await SeedAsync(attempts: 1, customize: e => e.Attachments.Add(ReportAttachment()));
+        fileService.OpenFailure = new FileServiceException(FileServiceError.Unavailable, 503, null, "caído");
+        var id = await SeedAsync(attempts: 1, customize: e => e.Attachments.Add(FileServiceAttachment(Guid.NewGuid(), [1])));
         var sender = new FakeSmtpSender();
 
         await ProcessAsync(id, sender);
@@ -270,13 +276,22 @@ public sealed class EmailDispatcherTests(LocalDbFixture db) : IDisposable
         Assert.Empty(sender.Sent);
     }
 
-    private static EmailAttachment ReportAttachment() => new()
+    [Fact]
+    public async Task AdjuntoFileServiceCorrupto_FallaConAttachmentCorrupt_SinLlamarAlSmtp()
     {
-        FileName = "r.pdf",
-        ContentType = "application/pdf",
-        StorageKind = AttachmentStorageKind.Report,
-        StorageRef = "render-1",
-    };
+        Assert.SkipUnless(db.Available, Skip);
+        byte[] content = [1, 2, 3];
+        var fileId = fileService.AddFile(content);
+        var id = await SeedAsync(customize: e => e.Attachments.Add(FileServiceAttachment(fileId, content, new string('0', 64))));
+        var sender = new FakeSmtpSender();
+
+        await ProcessAsync(id, sender);
+
+        var email = await LoadAsync(id);
+        Assert.Equal(EmailStatus.Failed, email.Status);
+        Assert.Equal(SendCodes.AttachmentCorrupt, email.LastErrorCode);
+        Assert.Empty(sender.Sent);
+    }
 
     [Fact]
     public async Task RecuperadoPorOtraInstanciaAntesDeEnviar_NoSeEnvia()
@@ -284,6 +299,7 @@ public sealed class EmailDispatcherTests(LocalDbFixture db) : IDisposable
         Assert.SkipUnless(db.Available, Skip);
         var id = await SeedAsync();
         var sender = new FakeSmtpSender();
+        await using var cache = NewCache();
         var otherInstance = new RecoverBeforeFirstSave(db.ConnectionString, id);
         await using var context = new MailDbContext(
             new DbContextOptionsBuilder<MailDbContext>()
@@ -291,7 +307,7 @@ public sealed class EmailDispatcherTests(LocalDbFixture db) : IDisposable
                 .AddInterceptors(otherInstance)
                 .Options);
 
-        await NewDispatcher(context, sender).ProcessAsync(id, TestContext.Current.CancellationToken);
+        await NewDispatcher(context, sender).ProcessAsync(id, cache, TestContext.Current.CancellationToken);
 
         var email = await LoadAsync(id);
         Assert.Empty(sender.Sent);
@@ -305,6 +321,7 @@ public sealed class EmailDispatcherTests(LocalDbFixture db) : IDisposable
         Assert.SkipUnless(db.Available, Skip);
         var id = await SeedAsync();
         var sender = new FakeSmtpSender();
+        await using var cache = NewCache();
         await using var context = new MailDbContext(
             new DbContextOptionsBuilder<MailDbContext>()
                 .UseSqlServer(db.ConnectionString, sql => sql.MigrationsHistoryTable("__EFMigrationsHistory", "mail"))
@@ -312,7 +329,7 @@ public sealed class EmailDispatcherTests(LocalDbFixture db) : IDisposable
                 .Options);
 
         await Assert.ThrowsAsync<DbUpdateException>(
-            () => NewDispatcher(context, sender).ProcessAsync(id, TestContext.Current.CancellationToken));
+            () => NewDispatcher(context, sender).ProcessAsync(id, cache, TestContext.Current.CancellationToken));
 
         var email = await LoadAsync(id);
         Assert.Empty(sender.Sent);
@@ -486,7 +503,7 @@ public sealed class EmailDispatcherTests(LocalDbFixture db) : IDisposable
     private EmailDispatcher NewDispatcher(MailDbContext context, FakeSmtpSender sender, string redirectTo = "", int batchSize = 20, MailMetrics? metrics = null, int maxPerMinute = 0) => new(
         context,
         sender,
-        new MimeMessageFactory(new DiskAttachmentStore(Options.Create(new AttachmentsOptions { Path = folder })), reports, Options.Create(new LayoutOptions())),
+        new MimeMessageFactory(new DiskAttachmentStore(Options.Create(new AttachmentsOptions { Path = folder })), Options.Create(new LayoutOptions())),
         new SendThrottle(Options.Create(new SendingOptions { MaxPerMinute = maxPerMinute })),
         Options.Create(new SmtpOptions { FromAddress = "noreply@dominio.com", FromName = "Correo" }),
         Options.Create(new SendingOptions { BatchSize = batchSize, OrphanMinutes = 10, MaxPerMinute = maxPerMinute }),
@@ -496,10 +513,13 @@ public sealed class EmailDispatcherTests(LocalDbFixture db) : IDisposable
         metrics ?? new MailMetrics(new TestMeterFactory()),
         NullLogger<EmailDispatcher>.Instance);
 
+    private FileServiceBatchCache NewCache() => new(fileService, Options.Create(new FileServiceOptions()), new MailMetrics(meters), NullLogger<FileServiceBatchCache>.Instance);
+
     private async Task ProcessAsync(Guid id, FakeSmtpSender sender, string redirectTo = "", MailMetrics? metrics = null)
     {
         await using var context = NewContext();
-        await NewDispatcher(context, sender, redirectTo, metrics: metrics).ProcessAsync(id, TestContext.Current.CancellationToken);
+        await using var cache = NewCache();
+        await NewDispatcher(context, sender, redirectTo, metrics: metrics).ProcessAsync(id, cache, TestContext.Current.CancellationToken);
     }
 
     private async Task<EmailMessage> LoadAsync(Guid id)

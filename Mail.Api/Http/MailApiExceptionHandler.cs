@@ -14,6 +14,11 @@ public sealed partial class MailApiExceptionHandler(IProblemDetailsService probl
 
         LogHandled(logger, api.Code);
         httpContext.Response.StatusCode = api.Status;
+        if (api.RetryAfter is { } retryAfter)
+        {
+            httpContext.Response.Headers.RetryAfter = ((int)Math.Ceiling(retryAfter.TotalSeconds)).ToString(System.Globalization.CultureInfo.InvariantCulture);
+        }
+
         var problem = new ProblemDetails { Status = api.Status, Title = api.Title };
         problem.Extensions["code"] = api.Code;
         if (api.Extensions is not null)

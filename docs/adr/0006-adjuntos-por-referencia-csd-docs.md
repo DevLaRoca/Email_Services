@@ -1,6 +1,6 @@
 # 0006 — Los adjuntos de csd-mail pasan a ser referencias a csd-docs
 
-- **Estado:** Propuesto (se acepta cuando se cierre el contrato v1 de csd-docs)
+- **Estado:** Aceptado (2026-12-21). La parte "base64 pequeño guardado en csd-mail" la reemplaza un ADR nuevo en ES-20; fuera de alcance: cortacircuitos
 - **Fecha:** 2026-12-15
 - **Decide:** _pendiente_ (coordinado con csd-reports y csd-docs)
 

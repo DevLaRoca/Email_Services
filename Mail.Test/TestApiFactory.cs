@@ -17,6 +17,8 @@ public sealed class TestApiFactory : WebApplicationFactory<Program>
         .Add(SendKeyRotated, new ApiClientIdentity(2, "tareas-programadas", true, false))
         .Add(NoSendKey, new ApiClientIdentity(3, "solo-lectura", false, false));
 
+    public Mail.Test.Storage.FakeFileServiceClient FileService { get; } = new();
+
     public string? EnvironmentName { get; init; }
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
@@ -35,9 +37,15 @@ public sealed class TestApiFactory : WebApplicationFactory<Program>
         builder.UseSetting("Smtp:Host", "");
         builder.UseSetting("Retention:Enabled", "false");
         builder.UseSetting("Logging:File:Path", "");
+
+        // En Production FileService:BaseUrl y ApiKey son obligatorias al arrancar; los tests usan el cliente falso,
+        // así que basta un valor sintáctico (no se llama a ninguna URL real).
+        builder.UseSetting("FileService:BaseUrl", "http://fileservice.test");
+        builder.UseSetting("FileService:ApiKey", "test-key");
         builder.ConfigureTestServices(services =>
         {
             services.AddSingleton<IApiClientStore>(Store);
+            services.AddSingleton<Mail.Api.Storage.IFileServiceClient>(FileService);
             var workers = new[] { typeof(Mail.Api.Sending.EmailWorker), typeof(Mail.Api.Observability.QueueStatsRefresher), typeof(Mail.Api.Retention.RetentionWorker) };
             foreach (var worker in services.Where(d => d.ImplementationType is not null && workers.Contains(d.ImplementationType)).ToList())
             {

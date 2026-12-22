@@ -14,6 +14,8 @@ public sealed class MailMetrics : IDisposable
     private readonly Counter<long> sent;
     private readonly Counter<long> failed;
     private readonly Histogram<int> sendDuration;
+    private readonly Histogram<double> attachmentFetch;
+    private readonly Counter<long> attachmentFetchErrors;
     private QueueSnapshot snapshot = Empty;
 
     public MailMetrics(IMeterFactory meterFactory)
@@ -23,6 +25,8 @@ public sealed class MailMetrics : IDisposable
         sent = meter.CreateCounter<long>("mail_sent");
         failed = meter.CreateCounter<long>("mail_failed");
         sendDuration = meter.CreateHistogram<int>("mail_send_duration_ms");
+        attachmentFetch = meter.CreateHistogram<double>("mail_attachment_fetch_seconds");
+        attachmentFetchErrors = meter.CreateCounter<long>("mail_attachment_fetch_errors_total");
         meter.CreateObservableGauge("mail_queue_pending", ObservePending);
         meter.CreateObservableGauge("mail_queue_oldest_seconds", () => Volatile.Read(ref snapshot).OldestPendingSeconds);
     }
@@ -35,6 +39,10 @@ public sealed class MailMetrics : IDisposable
         1, new KeyValuePair<string, object?>("sourceApp", sourceApp), new KeyValuePair<string, object?>("errorCode", errorCode));
 
     public void SendDuration(int elapsedMs) => sendDuration.Record(elapsedMs);
+
+    public void AttachmentFetch(double seconds) => attachmentFetch.Record(seconds);
+
+    public void AttachmentFetchError(string code) => attachmentFetchErrors.Add(1, new KeyValuePair<string, object?>("code", code));
 
     public void SetQueue(QueueSnapshot value) => Volatile.Write(ref snapshot, value);
 

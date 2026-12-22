@@ -26,7 +26,7 @@
 
 ## Dónde va cada cosa
 En `Mail.Api/`:
-- `Domain/` entidades.
+- `Domain/` entidades y `RetryPolicy` (esperas entre reintentos: la usan `Sending/` para reprogramar y `Emails/` para la ventana de vencimiento de adjuntos).
 - `Data/` EF (`MailDbContext`, configuraciones, migraciones) y stores (`ApiClientStore`).
 - `Http/` middleware (correlación, SourceApp), `ReverseProxySetup` (`ForwardedHeaders` con `ReverseProxy:KnownProxies`/`KnownNetworks`) errores (problem+json, `ErrorCodes`) y `DocsSiteSetup` (sirve el sitio estático de `docs-site` en `/docs`).
 - `Security/` autenticación por API key y políticas `send` / `admin`.
@@ -34,12 +34,12 @@ En `Mail.Api/`:
 - `Controllers/` endpoints `/v1` (solo traducen HTTP a servicio; `EmailsController` → `/v1/emails`).
 - `Emails/` casos de uso de correo (`IEmailService`/`EmailService`), `RecipientMerger`, `TemplateRenderer`, `EmailCodes` y contratos de `/v1/emails` en `Emails/Contracts/`. No usa tipos MVC. De `Observability/` solo usa `MailMetrics`.
 - Errores esperados (validación, 403, 409): el servicio lanza `Http/MailApiException` (status + `code`) y `Http/MailApiExceptionHandler` la convierte en problem+json. Es la convención del proyecto en lugar de un tipo resultado; no se registra como error.
-- `Storage/` almacenamiento de adjuntos subidos (`IAttachmentStore`, `DiskAttachmentStore`) y origen de reportes (`IReportFileSource`; stub `FolderReportFileSource` hasta `csd-reports`).
+- `Storage/` almacenamiento de adjuntos subidos (`IAttachmentStore`, `DiskAttachmentStore`) y cliente de File Service (`IFileServiceClient`, `FileServiceClient`, `FileServiceOptions`).
 - `Configuration/` secretos cifrados con DPAPI (`DpapiSecrets`: valores `dpapi:` se descifran al arrancar). Solo usa `Microsoft.Extensions.Configuration`.
-- `Observability/` métricas (`MailMetrics`), checks de `/health/ready` y refresco de la foto de la cola. Usa `Data/`, `Domain/`, `Storage/` (solo `IAttachmentStore.RootPath`, para el check `storage`) y `Sending/` (solo `ISmtpProbe`, `SmtpOptions`, `SmtpErrorClassifier` y `SendCodes`); no usa `Emails/`, `Controllers/` ni `Http/`. `/health/ready` es anónimo: los errores salen con texto fijo y el detalle va al log.
+- `Observability/` métricas (`MailMetrics`), checks de `/health/ready` y refresco de la foto de la cola. Usa `Data/`, `Domain/`, `Storage/` (solo `IAttachmentStore.RootPath`, para el check `storage`, e `IFileServiceClient.ProbeAsync`, para el check `fileservice`) y `Sending/` (solo `ISmtpProbe`, `SmtpOptions`, `SmtpErrorClassifier` y `SendCodes`); no usa `Emails/`, `Controllers/` ni `Http/`. `/health/ready` es anónimo: los errores salen con texto fijo y el detalle va al log.
 - Dependencia permitida hacia `Observability/`: `Emails/` y `Sending/` solo usan `MailMetrics` para registrar contadores; nada más de esa carpeta. El ciclo `Sending/` ↔ `Observability/` (métricas en un sentido, `ISmtpProbe` en el otro) es aceptado: son carpetas del mismo proyecto.
 - `Retention/` job diario de limpieza (`RetentionJob`, `RetentionWorker`): cuerpos y adjuntos a 30 días, registros a 1 año y archivos huérfanos. Usa `Data/`, `Domain/` y `Storage/`; `RetentionLock` es el candado SQL (`sp_getapplock`) que deja correr la retención en una sola instancia a la vez; la carpeta de adjuntos la toma de `IAttachmentStore.RootPath`, nunca la resuelve por su cuenta.
-- `Sending/` worker y envío SMTP (`EmailWorker`, `EmailDispatcher`, `MailKitSmtpSender`, reintentos, modo prueba). Usa `Data/`, `Domain/`, `Storage/` y `MailMetrics` de `Observability/`; no usa `Emails/`, `Controllers/` ni `Http/`. El worker solo arranca con `Smtp:Host` configurado.
+- `Sending/` worker y envío SMTP (`EmailWorker`, `EmailDispatcher`, `MailKitSmtpSender`, reintentos, modo prueba). Usa `Data/`, `Domain/`, `Storage/` y `MailMetrics` de `Observability/`; no usa `Emails/`, `Controllers/` ni `Http/`. El worker solo arranca con `Smtp:Host` configurado. `FileServiceBatchCache` descarga los adjuntos de File Service de un lote a `%TEMP%\csd-mail-fs` (acceso solo para la cuenta del servicio; si la carpeta es de otro usuario usa una de nombre único; huérfanos de más de 1 h se borran al arrancar el worker).
 
 Tests con BD: LocalDB vía `LocalDbFixture` (colección `db`, base `MailTest_{guid}`; sin LocalDB se omiten con `Assert.SkipUnless`) y `DbApiFactory` (con `RunWorker = true` arranca el `EmailWorker` real para probar el flujo completo). SMTP falso en proceso: `MiniSmtpServer` (captura los mensajes recibidos).
 

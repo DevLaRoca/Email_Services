@@ -1,4 +1,4 @@
-namespace Mail.Api.Sending;
+namespace Mail.Api.Domain;
 
 public static class RetryPolicy
 {

@@ -3,6 +3,7 @@ using Microsoft.Extensions.Options;
 namespace Mail.Api.Sending;
 
 public sealed partial class EmailWorker(
+    IServiceProvider services,
     IServiceScopeFactory scopes,
     ISmtpSender sender,
     IOptions<SendingOptions> sending,
@@ -17,6 +18,8 @@ public sealed partial class EmailWorker(
             LogDisabled(logger);
             return;
         }
+
+        FileServiceBatchCache.PrepareDirectory(logger);
 
         var poll = TimeSpan.FromSeconds(Math.Max(1, sending.Value.PollIntervalSeconds));
         var orphanEvery = TimeSpan.FromMinutes(Math.Max(1, sending.Value.OrphanMinutes));
@@ -64,6 +67,7 @@ public sealed partial class EmailWorker(
 
     private async Task ProcessBatchAsync(IReadOnlyList<Guid> ids, CancellationToken stoppingToken)
     {
+        await using var cache = ActivatorUtilities.CreateInstance<FileServiceBatchCache>(services);
         try
         {
             foreach (var id in ids)
@@ -71,7 +75,7 @@ public sealed partial class EmailWorker(
                 try
                 {
                     using var scope = scopes.CreateScope();
-                    await scope.ServiceProvider.GetRequiredService<EmailDispatcher>().ProcessAsync(id, stoppingToken).ConfigureAwait(false);
+                    await scope.ServiceProvider.GetRequiredService<EmailDispatcher>().ProcessAsync(id, cache, stoppingToken).ConfigureAwait(false);
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException || !stoppingToken.IsCancellationRequested)
                 {

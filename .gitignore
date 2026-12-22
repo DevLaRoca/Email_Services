@@ -489,6 +489,8 @@ $RECYCLE.BIN/
 # Configuración por entorno y certificados: nunca en git (estándar §2)
 appsettings.*.json
 !appsettings.Development.json
+# Plantilla sin secretos (solo placeholders); la usa docs/despliegue.md
+!deploy/appsettings.Production.example.json
 
 # flow (local)
 .claude/flow/.runtime/

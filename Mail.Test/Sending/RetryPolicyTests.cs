@@ -1,4 +1,4 @@
-using Mail.Api.Sending;
+using Mail.Api.Domain;
 
 namespace Mail.Test.Sending;
 

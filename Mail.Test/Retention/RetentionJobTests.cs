@@ -138,8 +138,9 @@ public sealed class RetentionJobTests : IDisposable
             {
                 FileName = "r.pdf",
                 ContentType = "application/pdf",
-                StorageKind = AttachmentStorageKind.Report,
-                StorageRef = "render-1",
+                StorageKind = AttachmentStorageKind.FileService,
+                StorageRef = Guid.NewGuid().ToString("D"),
+                Sha256 = new string('a', 64),
             });
         }
 

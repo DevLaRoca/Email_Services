@@ -37,6 +37,22 @@ public sealed class HealthReadyTests
     }
 
     [Fact]
+    public async Task FileServiceCaido_200ConFileServiceDegraded()
+    {
+        await using var own = await OwnDbAsync();
+        Assert.SkipUnless(own.Available, Skip);
+        using var factory = new DbApiFactory(own.ConnectionString, SmtpConfigured);
+        Directory.CreateDirectory(factory.AttachmentsPath);
+        factory.FileService.ProbeResult = false;
+
+        var (status, json) = await GetReadyAsync(factory);
+
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Equal("Degraded", json.GetProperty("status").GetString());
+        Assert.Equal("Degraded", json.GetProperty("checks").GetProperty("fileservice").GetProperty("status").GetString());
+    }
+
+    [Fact]
     public async Task SmtpCaido_503ConError()
     {
         await using var own = await OwnDbAsync();

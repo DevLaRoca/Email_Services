@@ -75,7 +75,7 @@ public sealed partial class EmailDispatcher(
         return ids;
     }
 
-    public async Task ProcessAsync(Guid emailId, CancellationToken ct)
+    public async Task ProcessAsync(Guid emailId, FileServiceBatchCache cache, CancellationToken ct)
     {
         var email = await db.EmailMessages
             .Include(e => e.Recipients)
@@ -118,7 +118,7 @@ public sealed partial class EmailDispatcher(
                 }
 
                 stopwatch.Restart();
-                using var message = await factory.BuildAsync(email, fromAddress, fromName, routing, ct).ConfigureAwait(false);
+                using var message = await factory.BuildAsync(email, fromAddress, fromName, routing, cache, ct).ConfigureAwait(false);
                 var result = await sender.SendAsync(message, ct).ConfigureAwait(false);
                 stopwatch.Stop();
                 elapsedMs = (int)stopwatch.ElapsedMilliseconds;

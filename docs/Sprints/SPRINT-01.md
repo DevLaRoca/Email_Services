@@ -18,6 +18,8 @@
 - [x] ES-8 — Fase 8 — Pruebas unitarias e integración — ✅ Pruebas de flujo completo (API→worker→SMTP falso) y dos workers en paralelo sin duplicados; SMTP falso compartido
 - [x] ES-18 — Preparar csd-mail para varias instancias (balanceo y alta disponibilidad) — ✅ Preparado para varias instancias: límite de envío global en SQL, candado de retención, check storage, ReverseProxy/ForwardedHeaders, índice IX_EmailAttempt_StartedAt (005), dashboard con max; versión 1.1.0
 - [ ] ES-9 — Fase 9 — Despliegue y operación
+- [x] ES-19 — Integrar adjuntos por referencia con File Service (csd-mail 1.2) — ✅ Adjuntos por fileId de File Service: /access al aceptar, descarga con sha256 por lote, sin renderId ni multipart (1.2.0)
+- [ ] ES-20 — Adjuntos base64 a File Service y eliminar almacenamiento en disco
 
 ---
 
@@ -244,6 +246,68 @@ Fuente: `docs/plan-implementacion-correo.md` — Fase 9.
 - [ ] `/health/ready` y `/metrics` accesibles solo desde la red interna / IPs de Prometheus y Uptime Kuma.
 - [ ] Dashboard Grafana: enviados/fallidos por hora y app, cola pendiente, errores por código.
 - [ ] servicio-correo.md actualizado con versión 1.0.0.
+
+### ES-19 — Integrar adjuntos por referencia con File Service (csd-mail 1.2)
+**Tipo:** Tarea | **Puntos estimados:** 5
+
+Fuente: `docs/integraciones/mail-service.md`. Ref: ADR 0006. Preparación del ambiente de pruebas (FS-42) ya validada contra `http://ADFS-SERVER:5090`.
+
+**Alcance**
+1. Contrato: `EmailAttachmentRequest` + `FileId` (Guid); una sola fuente por adjunto (`fileId` o `contentBase64`); quitar `renderId` y `multipart/form-data` (sin consumidores).
+2. Modelo: `AttachmentStorageKind.FileService` (`StorageRef` = `fileId`); `EmailAttachment.Sha256` y `ExpiresAt`; migración EF + script `database/mail/006_*.sql`.
+3. Cliente: `IFileServiceClient` (`CheckAccessAsync`, `OpenReadAsync`), HttpClient tipado, timeouts separados, `X-Api-Key` + `X-Correlation-Id`. Eliminar `IReportFileSource`, stub y `Reports:StubPath`.
+4. Configuración: `FileService:BaseUrl`, `ApiKey` (`dpapi:` o `FileService__ApiKey`), `AccessTimeoutSeconds` (10), `DownloadTimeoutSeconds` (60), `RetryWindowMargin` (1 h).
+5. Al aceptar: validar patrón `sourceApp` (`^[a-z0-9-]{3,40}$`) antes de llamar; `/access` por `fileId`; ventana = suma `RetryPolicy.Delays` + margen; mapeo según tabla §3 de la guía (403 por `code`); guardar `size`, `sha256`, `contentType`, `ExpiresAt` = min(`expiresAt`, `caller.expiresAt`). Tamaño total con `size` de `/access` contra `Limits:MaxAttachmentMB` → `EMAIL_ATTACHMENT_TOO_LARGE`. File Service caído → `503` + `Retry-After`; key/scope → `503` + alerta.
+6. Códigos: `EmailCodes` + `ATTACHMENT_NOT_FOUND`, `ATTACHMENT_FORBIDDEN`, `ATTACHMENT_EXPIRED`, `EMAIL_ATTACHMENT_EXPIRES_TOO_SOON`. `SendCodes`/`SmtpErrorClassifier`: definitivos `ATTACHMENT_NOT_FOUND/EXPIRED/FORBIDDEN/CORRUPT`, transitorio `ATTACHMENT_UNAVAILABLE`.
+7. Worker (`MimeMessageFactory`): descarga en stream a temporal con SHA-256 al vuelo; un `fileId` una vez por lote; hash distinto → `ATTACHMENT_CORRUPT` sin enviar; borrar temporal siempre; clasificación según tabla §4.
+8. Métricas: `mail_attachment_fetch_seconds` y `mail_attachment_fetch_errors_total{code}`.
+9. Health: check File Service a lo sumo `Degraded`, nunca `Unhealthy`.
+10. Docs: ADR 0006 → Aceptado; `servicio-correo.md` §3.1 (adjuntos por `fileId`, grant 7 días a `mail-service`, soporte de reenvío) e historial `1.2.0`.
+
+Fuera de alcance (decidido 2026-12-21): tope de base64 pequeño (`Limits:MaxInlineAttachmentKB`) y cortacircuitos.
+
+**Criterios de aceptación**
+- [ ] Adjunto con `fileId` y `contentBase64` a la vez, o ninguno → `400`; `renderId` y multipart ya no aceptados.
+- [ ] `sourceApp` fuera de patrón → `ATTACHMENT_FORBIDDEN` sin llamar a File Service.
+- [ ] Cada fila de la tabla §3 cubierta por test (cliente o handler HTTP falso), incluido `EMAIL_ATTACHMENT_TOO_LARGE`.
+- [ ] `Sha256` y `ExpiresAt` (menor de los dos vencimientos) guardados al aceptar.
+- [ ] Cada fila de la tabla §4 cubierta por test; hash distinto → `ATTACHMENT_CORRUPT`, no se envía.
+- [ ] Mismo `fileId` en un lote se descarga una vez; no quedan temporales.
+- [ ] Métricas de descarga expuestas en `/metrics`.
+- [ ] `/health/ready` no falla con File Service caído (a lo sumo `Degraded`).
+- [ ] Key fuera del repo; `BaseUrl` no constante en código.
+- [ ] Pruebas manuales §6 de la guía pasan contra pruebas, incluido punta a punta con adjunto íntegro.
+- [ ] Migración/script 006 aplicados en `Test_DataInsight`; build sin advertencias y `dotnet test` verde.
+
+**Dependencias:** contrato v1 de File Service (cerrado) y FS-42 (preparación validada). Sin issues ES bloqueantes.
+
+Nota 2026-12-21: 503 al aceptar con código propio `FILE_SERVICE_UNAVAILABLE`; `FileService:BaseUrl` obligatoria en Production (Development: `http://ADFS-SERVER:5090`). base64 sigue en disco hasta ES-20.
+
+### ES-20 — Adjuntos base64 a File Service y eliminar almacenamiento en disco
+**Tipo:** Tarea | **Puntos estimados:** 3
+
+Segunda parte de la integración (sigue a ES-19). Decidido 2026-12-21: todos los adjuntos viven en File Service; csd-mail deja de guardar archivos en disco.
+
+**Alcance**
+1. Al aceptar, `contentBase64` se sube a File Service (`POST /v1/files`) con `mail-service` como dueño, `Idempotency-Key` determinística (sourceApp + Idempotency-Key del correo + índice) y retención `standard`; se guarda `fileId`, `size`, `sha256`, `expiresAt` y se verifica el sha256 local contra la respuesta.
+2. Tamaño total (`fileId` + base64) validado antes de subir; los `fileId` se validan antes de subir.
+3. Errores de subida → `503 FILE_SERVICE_UNAVAILABLE` con `Retry-After`.
+4. Eliminar `IAttachmentStore`, `DiskAttachmentStore`, `Attachments:Path`, check `storage` y purga de huérfanos de `RetentionJob`; `AttachmentStorageKind` queda solo `FileService` (migración borra filas `disk` de prueba).
+5. Config y docs: `appsettings`, `deploy/`, `despliegue.md`, `servicio-correo.md` §3.1, `architecture-context`.
+6. ADR nuevo (0007): base64 a File Service y csd-mail sin almacenamiento propio (reemplaza esa parte de ADR 0006).
+
+Contrato de subida: `docs/integraciones/mail-service-subida.md`.
+
+**Criterios de aceptación**
+- [ ] Correo con base64 queda con adjunto `FileService`; ningún archivo en disco local.
+- [ ] Mismo POST repetido no duplica archivos en File Service.
+- [ ] `EMAIL_ATTACHMENT_TOO_LARGE` sin subir nada; un `fileId` rechazado no deja archivos subidos.
+- [ ] Subida caída o sin scope → `503 FILE_SERVICE_UNAVAILABLE` con `Retry-After`.
+- [ ] Sin check `storage` en `/health/ready`; retención solo marca `PurgedAt`.
+- [ ] Prueba manual: base64 contra `http://ADFS-SERVER:5090` llega íntegro al buzón de pruebas.
+- [ ] Build sin advertencias y `dotnet test` verde.
+
+**Dependencias:** ES-19; File Service: contrato exacto de `POST /v1/files` y scope de subida para la app `mail-service`.
 
 ---
 

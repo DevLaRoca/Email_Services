@@ -22,6 +22,8 @@ public sealed class DbApiFactory : WebApplicationFactory<Program>
         AttachmentsPath = Path.Combine(Path.GetTempPath(), "mail-test-attachments-" + Guid.NewGuid().ToString("N"));
     }
 
+    public Mail.Test.Storage.FakeFileServiceClient FileService { get; } = new();
+
     public bool RunWorker { get; init; }
 
     public string AttachmentsPath { get; }
@@ -59,6 +61,7 @@ public sealed class DbApiFactory : WebApplicationFactory<Program>
         builder.ConfigureTestServices(services =>
         {
             services.AddSingleton<IApiClientStore>(Store);
+            services.AddSingleton<Mail.Api.Storage.IFileServiceClient>(FileService);
             var workers = RunWorker
                 ? new[] { typeof(Mail.Api.Observability.QueueStatsRefresher), typeof(Mail.Api.Retention.RetentionWorker) }
                 : new[] { typeof(Mail.Api.Sending.EmailWorker), typeof(Mail.Api.Observability.QueueStatsRefresher), typeof(Mail.Api.Retention.RetentionWorker) };

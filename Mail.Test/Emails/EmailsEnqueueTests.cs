@@ -3,6 +3,8 @@ using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
 using Mail.Api.Domain;
+using Mail.Api.Security;
+using Mail.Api.Storage;
 using Mail.Test.Db;
 using Microsoft.EntityFrameworkCore;
 
@@ -264,47 +266,6 @@ public class EmailsEnqueueTests(LocalDbFixture db)
         Assert.Equal("EMAIL_ATTACHMENT_TOO_LARGE", (await EmailApi.JsonAsync(response)).GetProperty("code").GetString());
     }
 
-    [Fact]
-    public async Task MultipartQueSuperaElMaximo_400TooLarge_SinLeerElForm()
-    {
-        Assert.SkipUnless(db.Available, Skip);
-        using var factory = new DbApiFactory(db.ConnectionString, new Dictionary<string, string> { ["Limits:MaxAttachmentMB"] = "1" });
-        var client = factory.CreateClient();
-
-        using var form = new MultipartFormDataContent();
-        form.Add(new StringContent(JsonSerializer.Serialize(new { to = EmailApi.ToA, subject = "Hola", body = new { html = "<p>x</p>" } }), Encoding.UTF8, "application/json"), "email");
-        form.Add(new ByteArrayContent(new byte[4 * 1024 * 1024]), "file1", "grande.bin"); // 4 MB > 1 MB + 2 MB de margen
-        using var request = new HttpRequestMessage(HttpMethod.Post, "/v1/emails") { Content = form };
-        request.Headers.Add("X-Api-Key", TestApiFactory.SendKey);
-        request.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
-
-        var response = await client.SendAsync(request, TestContext.Current.CancellationToken);
-
-        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
-        Assert.Equal("EMAIL_ATTACHMENT_TOO_LARGE", (await EmailApi.JsonAsync(response)).GetProperty("code").GetString());
-    }
-
-    [Theory]
-    [InlineData("..\\..\\otro-reporte")]
-    [InlineData("a/b")]
-    public async Task RenderIdConFormatoInvalido_400AttachmentInvalid(string renderId)
-    {
-        Assert.SkipUnless(db.Available, Skip);
-        using var factory = new DbApiFactory(db.ConnectionString);
-        var client = factory.CreateClient();
-
-        var response = await EmailApi.PostAsync(client, TestApiFactory.SendKey, Guid.NewGuid().ToString(), new
-        {
-            to = EmailApi.ToA,
-            subject = "Hola",
-            body = new { html = "<p>x</p>" },
-            attachments = new[] { new { fileName = "r.pdf", renderId } },
-        });
-
-        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
-        Assert.Equal("EMAIL_ATTACHMENT_INVALID", (await EmailApi.JsonAsync(response)).GetProperty("code").GetString());
-    }
-
     [Theory]
     [InlineData("Hola\r\nBcc: x@evil.com")]
     [InlineData("Hola\nX-Header: 1")]
@@ -344,55 +305,180 @@ public class EmailsEnqueueTests(LocalDbFixture db)
         Assert.Equal("EMAIL_ATTACHMENT_INVALID", (await EmailApi.JsonAsync(response)).GetProperty("code").GetString());
     }
 
-    [Fact]
-    public async Task MismoArchivoPorMultipartYPorBase64_MismasFilasYContenido()
+    private static object FileBody(params object[] attachments) => new
+    {
+        to = EmailApi.ToA,
+        subject = "Hola",
+        body = new { html = "<p>x</p>" },
+        attachments,
+    };
+
+    private static async Task<(HttpResponseMessage Response, string? Code)> PostWithCodeAsync(HttpClient client, object body, string apiKey = TestApiFactory.SendKey)
+    {
+        var response = await EmailApi.PostAsync(client, apiKey, Guid.NewGuid().ToString(), body);
+        var code = response.Content.Headers.ContentLength is 0 ? null : (await EmailApi.JsonAsync(response)).GetProperty("code").GetString();
+        return (response, code);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task FileIdYBase64JuntosOSinNinguno_400AttachmentInvalid(bool both)
     {
         Assert.SkipUnless(db.Available, Skip);
         using var factory = new DbApiFactory(db.ConnectionString);
         var client = factory.CreateClient();
-        var content = Encoding.UTF8.GetBytes("contenido de prueba");
+        object attachment = both
+            ? new { fileId = Guid.NewGuid(), fileName = "a.txt", contentBase64 = "QQ==" }
+            : new { fileName = "a.txt" };
 
-        var jsonId = await EmailApi.CreateAsync(client, TestApiFactory.SendKey, new
-        {
-            to = EmailApi.ToA,
-            subject = "Hola",
-            body = new { html = "<p>x</p>" },
-            attachments = new[] { new { fileName = "nota.txt", contentType = "text/plain", contentBase64 = Convert.ToBase64String(content) } },
-        });
+        var (response, code) = await PostWithCodeAsync(client, FileBody(attachment));
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal("EMAIL_ATTACHMENT_INVALID", code);
+        Assert.Empty(factory.FileService.AccessCalls);
+    }
+
+    [Fact]
+    public async Task Base64SinFileName_400AttachmentInvalid()
+    {
+        Assert.SkipUnless(db.Available, Skip);
+        using var factory = new DbApiFactory(db.ConnectionString);
+        var client = factory.CreateClient();
+
+        var (response, code) = await PostWithCodeAsync(client, FileBody(new { contentBase64 = "QQ==" }));
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal("EMAIL_ATTACHMENT_INVALID", code);
+    }
+
+    [Fact]
+    public async Task Multipart_415()
+    {
+        Assert.SkipUnless(db.Available, Skip);
+        using var factory = new DbApiFactory(db.ConnectionString);
+        var client = factory.CreateClient();
 
         using var form = new MultipartFormDataContent();
-        form.Add(
-            new StringContent(
-                JsonSerializer.Serialize(new
-                {
-                    to = EmailApi.ToA,
-                    subject = "Hola",
-                    body = new { html = "<p>x</p>" },
-                    attachments = new[] { new { fileName = "nota.txt", contentType = "text/plain" } },
-                }),
-                Encoding.UTF8,
-                "application/json"),
-            "email");
-        var filePart = new ByteArrayContent(content);
-        filePart.Headers.ContentType = new("text/plain");
-        form.Add(filePart, "file1", "nota.txt");
+        form.Add(new StringContent("{}", Encoding.UTF8, "application/json"), "email");
         using var request = new HttpRequestMessage(HttpMethod.Post, "/v1/emails") { Content = form };
         request.Headers.Add("X-Api-Key", TestApiFactory.SendKey);
         request.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
-        var multipart = await client.SendAsync(request, TestContext.Current.CancellationToken);
-        Assert.Equal(HttpStatusCode.Accepted, multipart.StatusCode);
-        var multipartId = (await EmailApi.JsonAsync(multipart)).GetProperty("id").GetGuid();
+        var response = await client.SendAsync(request, TestContext.Current.CancellationToken);
 
-        async Task<EmailAttachment> LoadAsync(Guid id) =>
-            await factory.WithDbAsync(ctx => ctx.EmailAttachments.AsNoTracking().SingleAsync(a => a.EmailId == id, TestContext.Current.CancellationToken));
+        Assert.Equal(HttpStatusCode.UnsupportedMediaType, response.StatusCode);
+    }
 
-        var fromJson = await LoadAsync(jsonId);
-        var fromMultipart = await LoadAsync(multipartId);
-        Assert.Equal(fromJson.FileName, fromMultipart.FileName);
-        Assert.Equal(fromJson.ContentType, fromMultipart.ContentType);
-        Assert.Equal(fromJson.SizeBytes, fromMultipart.SizeBytes);
-        Assert.Equal(content, await File.ReadAllBytesAsync(Path.Combine(factory.AttachmentsPath, fromJson.StorageRef), TestContext.Current.CancellationToken));
-        Assert.Equal(content, await File.ReadAllBytesAsync(Path.Combine(factory.AttachmentsPath, fromMultipart.StorageRef), TestContext.Current.CancellationToken));
+    [Fact]
+    public async Task SourceAppFueraDelPatronConFileId_400Forbidden_SinLlamarAFileService()
+    {
+        Assert.SkipUnless(db.Available, Skip);
+        using var factory = new DbApiFactory(db.ConnectionString);
+        factory.Store.Add("key-app-mala", new ApiClientIdentity(9, "App_Mala", true, false));
+        var client = factory.CreateClient();
+        var id = factory.FileService.AddFile([1, 2, 3]);
+
+        var (response, code) = await PostWithCodeAsync(client, FileBody(new { fileId = id }), "key-app-mala");
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal("ATTACHMENT_FORBIDDEN", code);
+        Assert.Empty(factory.FileService.AccessCalls);
+    }
+
+    [Theory]
+    [InlineData("denied", 400, "ATTACHMENT_FORBIDDEN")]
+    [InlineData("expired", 400, "ATTACHMENT_EXPIRED")]
+    [InlineData("deleted", 400, "ATTACHMENT_EXPIRED")]
+    [InlineData("pending", 400, "ATTACHMENT_NOT_FOUND")]
+    [InlineData("own-soon", 400, "EMAIL_ATTACHMENT_EXPIRES_TOO_SOON")]
+    [InlineData("caller-soon", 400, "EMAIL_ATTACHMENT_EXPIRES_TOO_SOON")]
+    [InlineData("ex-notfound", 400, "ATTACHMENT_NOT_FOUND")]
+    [InlineData("ex-forbidden", 400, "ATTACHMENT_FORBIDDEN")]
+    [InlineData("ex-invalid", 400, "ATTACHMENT_FORBIDDEN")]
+    [InlineData("ex-expired", 400, "ATTACHMENT_EXPIRED")]
+    [InlineData("ex-misconfigured", 503, "FILE_SERVICE_UNAVAILABLE")]
+    [InlineData("ex-unavailable", 503, "FILE_SERVICE_UNAVAILABLE")]
+    [InlineData("no-sha", 503, "FILE_SERVICE_UNAVAILABLE")]
+    public async Task ResultadoDeAccess_SeTraduceALaRespuesta(string scenario, int status, string expectedCode)
+    {
+        Assert.SkipUnless(db.Available, Skip);
+        using var factory = new DbApiFactory(db.ConnectionString);
+        var client = factory.CreateClient();
+        var fake = factory.FileService;
+        var id = fake.AddFile([1, 2, 3]);
+        var ok = fake.Access[id];
+        switch (scenario)
+        {
+            case "denied": fake.Access[id] = ok with { Allowed = false }; break;
+            case "expired": fake.Access[id] = ok with { Status = "expired" }; break;
+            case "deleted": fake.Access[id] = ok with { Status = "deleted" }; break;
+            case "pending": fake.Access[id] = ok with { Status = "pending" }; break;
+            case "own-soon": fake.Access[id] = ok with { ExpiresAt = DateTimeOffset.UtcNow.AddHours(1) }; break;
+            case "caller-soon": fake.Access[id] = ok with { CallerExpiresAt = DateTimeOffset.UtcNow.AddHours(1) }; break;
+            case "no-sha": fake.Access[id] = ok with { Sha256 = null }; break;
+            case "ex-notfound": fake.AccessErrors[id] = new FileServiceException(FileServiceError.NotFound, 404, null, "x"); break;
+            case "ex-forbidden": fake.AccessErrors[id] = new FileServiceException(FileServiceError.Forbidden, 403, null, "x"); break;
+            case "ex-invalid": fake.AccessErrors[id] = new FileServiceException(FileServiceError.InvalidRequest, 400, null, "x"); break;
+            case "ex-expired": fake.AccessErrors[id] = new FileServiceException(FileServiceError.Expired, 410, null, "x"); break;
+            case "ex-misconfigured": fake.AccessErrors[id] = new FileServiceException(FileServiceError.Misconfigured, 401, null, "x"); break;
+            default: fake.AccessErrors[id] = new FileServiceException(FileServiceError.Unavailable, 503, null, "x"); break;
+        }
+
+        var (response, code) = await PostWithCodeAsync(client, FileBody(new { fileId = id }));
+
+        Assert.Equal(status, (int)response.StatusCode);
+        Assert.Equal(expectedCode, code);
+        if (status == 503)
+        {
+            Assert.Equal(TimeSpan.FromSeconds(30), response.Headers.RetryAfter?.Delta);
+        }
+
+        Assert.Equal(0, await factory.WithDbAsync(ctx => ctx.EmailAttachments.CountAsync(a => a.StorageRef == id.ToString("D"), TestContext.Current.CancellationToken)));
+    }
+
+    [Fact]
+    public async Task FileIdMasGrandeQueElMaximo_400TooLarge()
+    {
+        Assert.SkipUnless(db.Available, Skip);
+        using var factory = new DbApiFactory(db.ConnectionString, new Dictionary<string, string> { ["Limits:MaxAttachmentMB"] = "1" });
+        var client = factory.CreateClient();
+        var id = factory.FileService.AddFile([1, 2, 3]);
+        factory.FileService.Access[id] = factory.FileService.Access[id] with { Size = 2 * 1024 * 1024 };
+
+        var (response, code) = await PostWithCodeAsync(client, FileBody(new { fileId = id }));
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal("EMAIL_ATTACHMENT_TOO_LARGE", code);
+    }
+
+    [Fact]
+    public async Task FileIdValido_GuardaShaYExpiraElMenor_YLlamaUnaVezPorFileId()
+    {
+        Assert.SkipUnless(db.Available, Skip);
+        using var factory = new DbApiFactory(db.ConnectionString);
+        var client = factory.CreateClient();
+        var content = Encoding.UTF8.GetBytes("pdf-falso");
+        var own = DateTimeOffset.UtcNow.AddDays(30);
+        var caller = DateTimeOffset.UtcNow.AddDays(10);
+        var id = factory.FileService.AddFile(content, "doc.pdf", "application/pdf", own, caller);
+
+        var emailId = await EmailApi.CreateAsync(client, TestApiFactory.SendKey, FileBody(
+            new { fileId = id },
+            new { fileId = id, fileName = "otro.pdf", contentType = "application/x-otro" }));
+
+        Assert.Single(factory.FileService.AccessCalls);
+        var rows = await factory.WithDbAsync(ctx => ctx.EmailAttachments.AsNoTracking().Where(a => a.EmailId == emailId).OrderBy(a => a.EmailAttachmentId).ToListAsync(TestContext.Current.CancellationToken));
+        Assert.Equal(2, rows.Count);
+        Assert.All(rows, row =>
+        {
+            Assert.Equal(AttachmentStorageKind.FileService, row.StorageKind);
+            Assert.Equal(id.ToString("D"), row.StorageRef);
+            Assert.Equal(content.Length, row.SizeBytes);
+            Assert.Equal(Mail.Test.Storage.FakeFileServiceClient.Sha256Of(content), row.Sha256);
+            Assert.Equal(caller.UtcDateTime, row.ExpiresAt!.Value, TimeSpan.FromMilliseconds(5));
+        });
+        Assert.Equal(("doc.pdf", "application/pdf"), (rows[0].FileName, rows[0].ContentType));
+        Assert.Equal(("otro.pdf", "application/x-otro"), (rows[1].FileName, rows[1].ContentType));
     }
 
     [Fact]

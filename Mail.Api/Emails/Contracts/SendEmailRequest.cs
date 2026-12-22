@@ -16,5 +16,4 @@ public sealed record EmailBodyRequest(string? Html);
 public sealed record EmailTemplateRequest(string? Key, int? LegacyId, Dictionary<string, string?>? Data);
 
 public sealed record EmailAttachmentRequest(
-    string? FileName, string? ContentType, string? ContentBase64,
-    string? RenderId, bool Inline, string? ContentId);
+    Guid? FileId, string? FileName, string? ContentType, string? ContentBase64, bool Inline, string? ContentId);

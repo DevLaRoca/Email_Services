@@ -9,6 +9,7 @@ Checklists para probar a mano cada issue contra la base `Test_DataInsight`. Comp
 | ES-4 | [ES-4.md](ES-4.md) | Worker y envío SMTP: modo prueba, conexión por lote, prioridad, errores, reintentos, huérfanos |
 | ES-5 | [ES-5.md](ES-5.md) | Diseño corporativo, firma, layout ninguno, adjuntos de reportes (`renderId`), imagen inline |
 | ES-6 | [ES-6.md](ES-6.md) | `/health/ready` (base, SMTP, cola), `/metrics`, reintento con `EMAIL_PURGED` |
+| ES-19 | [ES-19.md](ES-19.md) | Adjuntos por `fileId` de File Service (reemplaza `renderId` y `multipart` de ES-3 y ES-5) |
 
 ## Preparación común (una vez por terminal)
 

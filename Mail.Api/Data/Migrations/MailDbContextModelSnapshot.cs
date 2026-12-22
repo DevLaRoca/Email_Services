@@ -113,6 +113,10 @@ namespace Mail.Api.Data.Migrations
                     b.Property<Guid>("EmailId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<DateTime?>("ExpiresAt")
+                        .HasPrecision(3)
+                        .HasColumnType("datetime2(3)");
+
                     b.Property<string>("FileName")
                         .IsRequired()
                         .HasMaxLength(260)
@@ -127,14 +131,18 @@ namespace Mail.Api.Data.Migrations
                         .HasPrecision(3)
                         .HasColumnType("datetime2(3)");
 
+                    b.Property<string>("Sha256")
+                        .IsUnicode(false)
+                        .HasColumnType("char(64)");
+
                     b.Property<long?>("SizeBytes")
                         .HasColumnType("bigint");
 
                     b.Property<string>("StorageKind")
                         .IsRequired()
-                        .HasMaxLength(10)
+                        .HasMaxLength(20)
                         .IsUnicode(false)
-                        .HasColumnType("varchar(10)");
+                        .HasColumnType("varchar(20)");
 
                     b.Property<string>("StorageRef")
                         .IsRequired()
@@ -151,7 +159,7 @@ namespace Mail.Api.Data.Migrations
                         {
                             t.HasCheckConstraint("CK_EmailAttachment_Inline", "[Inline] = 0 OR [ContentId] IS NOT NULL");
 
-                            t.HasCheckConstraint("CK_EmailAttachment_StorageKind", "[StorageKind] IN ('disk', 'report')");
+                            t.HasCheckConstraint("CK_EmailAttachment_StorageKind", "[StorageKind] IN ('disk', 'fileservice')");
                         });
                 });
 

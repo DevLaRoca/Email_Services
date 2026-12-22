@@ -14,7 +14,7 @@ Uso actual y transición: [análisis de consumidores](analisis-consumidores-corr
 - Guarda el estado y el resultado de cada correo y de cada destinatario.
 - Aplica el modo prueba del entorno (redirección, máximo de destinatarios).
 - Renderiza plantillas simples (asunto y cuerpo con datos).
-- Adjunta archivos subidos o generados por `csd-reports` (por `renderId`).
+- Adjunta archivos de File Service (por `fileId`) o enviados en base64.
 
 **No hace:**
 - Decidir **a quién** se envía (eso es negocio del consumidor: SP de destinatarios, etc.).
@@ -56,7 +56,7 @@ Header obligatorio: `Idempotency-Key: <texto único por correo lógico>`.
   "body": { "html": "<p>Adjunto su estado de cuenta.</p>" },
   "template": null,
   "attachments": [
-    { "renderId": "b1c2…", "fileName": "EstadoCuenta.pdf" },
+    { "fileId": "7f0c1e2a-4b5d-4c6e-8f90-a1b2c3d4e5f6", "fileName": "EstadoCuenta.pdf" },
     { "fileName": "nota.txt", "contentType": "text/plain", "contentBase64": "SG9sYQ==" }
   ],
   "priority": "normal",
@@ -80,11 +80,12 @@ Header obligatorio: `Idempotency-Key: <texto único por correo lógico>`.
   loguea, no se devuelve en `GET` y se borra al quedar `Sent`.
 - Adjuntos inline: `{ "fileName": "logo.png", "contentBase64": "…", "inline": true, "contentId": "logo" }`
   y en el HTML `<img src="cid:logo">`.
-- Alternativa a JSON + base64: `multipart/form-data` con una parte `email` (el JSON de arriba sin
-  `contentBase64`) y una parte de archivo por adjunto (recomendado para ZIP o PDF grandes).
 - Remitente: el `FromAddress` / `FromName` configurado para la aplicación (API key).
-- `attachments[].renderId` (1–100 caracteres `[A-Za-z0-9_-]`) toma el archivo directo de `csd-reports`, sin pasar los bytes por el
-  consumidor.
+- Cada adjunto lleva exactamente uno de `fileId` (archivo en File Service) o `contentBase64`; ambos o ninguno da `400 EMAIL_ATTACHMENT_INVALID`.
+  `fileName` es obligatorio con base64; con `fileId` es opcional (se usa el de File Service). `renderId` y `multipart/form-data` ya no existen (`multipart` responde `415`).
+- Con `fileId`, el productor del archivo da antes un grant de lectura de 7 días a `mail-service`; csd-mail valida cada `fileId` al aceptar
+  (`GET /v1/files/{id}/access?app={sourceApp}`, sin descargar) y guarda tamaño, sha256 y vencimiento. El archivo se descarga al enviar y se verifica su sha256.
+  Si el grant vence antes de un reenvío manual, el reenvío falla con `ATTACHMENT_FORBIDDEN`.
 - `metadata` es libre y se puede buscar después (sirve para responder "¿le llegó al cliente X?").
 
 Respuestas:
@@ -95,7 +96,8 @@ Respuestas:
 | `200 OK` | misma `Idempotency-Key` ya recibida | el correo existente, sin duplicar |
 | `400` | validación (`EMAIL_NO_RECIPIENTS`, `EMAIL_ATTACHMENT_TOO_LARGE`, `TEMPLATE_NOT_FOUND`, `TEMPLATE_DATA_MISSING`, …) | problem+json |
 | `401/403` | key inválida / sin permiso | problem+json |
-| `503` | cola o BD no disponibles | problem+json — el cliente reintenta |
+| `400` adjuntos | `ATTACHMENT_NOT_FOUND`, `ATTACHMENT_FORBIDDEN`, `ATTACHMENT_EXPIRED`, `EMAIL_ATTACHMENT_EXPIRES_TOO_SOON` | problem+json |
+| `503` | cola o BD no disponibles, o File Service no disponible (`FILE_SERVICE_UNAVAILABLE`, con `Retry-After`) | problem+json — el cliente reintenta |
 
 Las direcciones con formato inválido **no** rechazan el pedido entero: se descartan, se informan
 en el estado (`invalidAddresses`) y se envía al resto, como hace hoy `MailResult`. Si no queda
@@ -148,9 +150,8 @@ Toda respuesta de error es `application/problem+json` con `code` y `correlationI
 
 El contrato interactivo se ve en `/scalar` (solo en Development).
 
-### Encolado multipart y visibilidad
+### Visibilidad
 
-- `POST /v1/emails` también acepta `multipart/form-data`: la parte `email` lleva el JSON (sin `contentBase64`) y cada adjunto es una parte de archivo cuyo nombre coincide con `fileName`; un archivo no listado se agrega con su nombre y tipo.
 - Una key sin `admin` solo ve los correos de su `SourceApp`; un `id` ajeno responde `404`. Con `admin` se ven todos.
 - Exceder el tamaño máximo del request responde `413` (`HTTP_413`).
 
@@ -202,7 +203,7 @@ La cuenta SMTP no se modifica por API: se configura en el servidor (§7).
 | `Idempotency-Key` | sí | Texto único por correo lógico (§4). Si el job o el usuario repite la llamada, el servicio no duplica el correo. |
 | `X-Correlation-Id` | no | El id de la petición del usuario o del job. Sirve para seguir el rastro en Seq. Formato `[A-Za-z0-9._:-]{1,64}`; si falta o no cumple, el servicio genera uno. |
 
-JSON para correos sin adjuntos o con adjuntos chicos; `multipart/form-data` para PDF o ZIP grandes (§3, "Encolado multipart").
+JSON. Adjuntos grandes: súbalos a File Service y mande su `fileId` (§3).
 
 **3. Qué significa cada respuesta y qué hace el consumidor.**
 
@@ -313,29 +314,6 @@ public static async Task<Guid> EnviarAsync(string idempotencyKey, string correla
 }
 ```
 
-Variante con adjunto (`multipart/form-data`): la parte `email` lleva el JSON **sin** `contentBase64` y una parte de archivo por adjunto, cuyo `filename` coincide con `attachments[].fileName`.
-
-```csharp
-var email = JsonConvert.SerializeObject(new
-{
-    to = new[] { "cliente@dominio.com" },
-    subject = "Estado de cuenta noviembre",
-    body = new { html = "<p>Adjunto su estado de cuenta.</p>" },
-    attachments = new[] { new { fileName = "EstadoCuenta.pdf", contentType = "application/pdf" } },
-});
-
-using (var form = new MultipartFormDataContent())
-{
-    form.Add(new StringContent(email, Encoding.UTF8, "application/json"), "email");
-
-    var archivo = new StreamContent(pdfStream);
-    archivo.Headers.ContentType = new MediaTypeHeaderValue("application/pdf");
-    form.Add(archivo, "files", "EstadoCuenta.pdf");
-
-    request.Content = form;   // el resto es igual: headers y lectura de la respuesta
-}
-```
-
 **9. Qué no hacer.**
 - Reintentar en un bucle propio ni lanzar el mismo correo otra vez con otra `Idempotency-Key`.
 - Consultar el estado en bucle esperando `Sent`.
@@ -358,7 +336,7 @@ el problema de duplicados documentado en `EVALUACION_ARQUITECTURA.md` §1.3.
 |---|---|
 | `EmailMessage` | id, sourceApp, idempotencyKey (único con sourceApp), templateId, subject, body, layout, signature, sensitive, status, priority, createdAt, nextAttemptAt, attempts, sentAt, correlationId, metadata (JSON) |
 | `EmailRecipient` | messageId, address, kind (to/cc/bcc), status (Pending/Sent/Invalid/Rejected), smtpStatus |
-| `EmailAttachment` | messageId, fileName, contentType, size, inline, contentId, storage (ruta en disco o `renderId`) |
+| `EmailAttachment` | messageId, fileName, contentType, size, inline, contentId, storage (ruta en disco o `fileId`), sha256 y vencimiento (`fileId`) |
 | `EmailAttempt` | messageId, startedAt, elapsedMs, result, errorCode, errorMessage |
 | `EmailTemplate` | id, key (único), legacyTemplateId, description, subject, html, defaultTo, defaultCc, defaultBcc, active, updatedAt, updatedBy |
 | `ApiClient` | sourceApp, keyHash, permisos (`send` / `admin`), fromAddress, fromName, activo, límites |
@@ -387,7 +365,7 @@ Retención: cuerpo y adjuntos 30 días; metadatos y estados 1 año.
 - Estado final `Sent`, `PartiallySent` (algún destinatario rechazado) o `Failed`. Cada intento queda en `EmailAttempt`.
 - El cuerpo de un correo `sensitive` se borra al quedar `Sent` o `PartiallySent`; en `Failed` se conserva para `retry`.
 - Remitente: el del `ApiClient`; si no tiene, `Smtp:FromAddress`/`Smtp:FromName`.
-- Adjuntos `renderId` (reportes) se resuelven al enviar con `IReportFileSource` (hoy un stub que lee `{Reports:StubPath}/{sourceApp}/{renderId}.pdf`: cada app solo ve su subcarpeta). Si no existe: `ATTACHMENT_UNAVAILABLE` permanente; si el origen no responde: `ATTACHMENT_UNAVAILABLE` transitorio (se reintenta).
+- Adjuntos `fileId`: el worker descarga cada archivo una vez por lote a un temporal, verifica el sha256 y lo borra al terminar. File Service caído o mal configurado: `ATTACHMENT_UNAVAILABLE` transitorio (se reintenta); `ATTACHMENT_NOT_FOUND`, `ATTACHMENT_EXPIRED` y `ATTACHMENT_FORBIDDEN` permanentes; sha256 distinto: `ATTACHMENT_CORRUPT` permanente.
 
 **Modo prueba** (`TestMode:RedirectTo` con valor): el correo va solo a esas direcciones (máximo `TestMode:MaxRecipients`),
 sin CC ni BCC, con `[PRUEBA] ` en el asunto y un recuadro con el ambiente y los destinatarios originales.
@@ -425,8 +403,10 @@ sin CC ni BCC, con `[PRUEBA] ` en el asunto y un recuadro con el ambiente y los 
 | `Attachments:Path` | `D:\csd-mail\attachments` | carpeta por entorno; la cuenta del servicio necesita escritura. Admite una ruta UNC (`\\servidor\csd-mail\attachments`); con varias instancias es **obligatoria** (carpeta compartida) |
 | `TestMode:RedirectTo` | `qa@…` | **vacío en Producción** (con valor, todo correo se redirige) — reemplaza `Test:RedirectEmailTo` del `App.config` de Tareas; varias direcciones separadas por `;` |
 | `TestMode:MaxRecipients` | 3 | máximo de direcciones de `RedirectTo` que se usan |
-| `Reports:StubPath` | `D:\\csd-mail\\reports` | carpeta del stub de reportes (`{sourceApp}/{renderId}.pdf`); vacío = ningún reporte existe |
+| `FileService:BaseUrl`, `FileService:ApiKey` | `http://ADFS-SERVER:5090`, `dpapi:…` | URL y key de File Service; obligatorias en Production. Vacía en otros ambientes: el check `fileservice` queda `Degraded` y todo `fileId` da `503` |
+| `FileService:AccessTimeoutSeconds`, `FileService:DownloadTimeoutSeconds`, `FileService:RetryWindowMargin` | 10, 60, `01:00:00` | tiempos límite y margen de la ventana de reintentos para validar el vencimiento |
 | `Health:SmtpCacheSeconds`, `Health:SmtpTimeoutSeconds` | 30, 10 | caché de la prueba SMTP de `/health/ready` y su tiempo límite |
+| `Health:FileServiceCacheSeconds` | 30 | caché del check `fileservice` de `/health/ready` |
 | `Health:QueueMaxAgeSeconds` | 900 | antigüedad máxima del correo pendiente más viejo antes de marcar `queue` Unhealthy |
 | `Health:QueueStatsSeconds` | 15 | cada cuánto se refresca la foto de la cola para las métricas |
 | `Retention:Enabled` | true | `false` apaga el job de limpieza |
@@ -548,9 +528,10 @@ Servidor SMTP lento o saturado. Bajar `Sending:MaxPerMinute`; revisar `mail_send
 | 2026-12-14 | El contrato se publica en `/scalar` (Scalar), el estándar dice `/swagger` | .NET 10 trae OpenAPI nativo; Scalar es la interfaz elegida | Desviación menor; actualizar el estándar o aceptarla |
 | 2026-12-14 | Búsqueda por `metadata` sin índice (`JSON_VALUE` sobre `nvarchar(max)`) | Acotada por `SourceApp`, rango de fechas (30 días por defecto) e índice `IX_EmailMessage_SourceApp_CreatedAt` | Columna calculada indexada si hace falta |
 | 2026-12-14 | Envío "al menos una vez": si el proceso cae después de que el SMTP aceptó y antes de guardar, el correo vuelve a `Queued` como huérfano y se reenvía | El envío SMTP y el guardado en BD no son atómicos | Aceptado; evaluar un identificador de mensaje para que el destinatario deduplique |
-| 2026-12-15 | Adjuntos guardados por csd-mail (base64/multipart en `Attachments:Path`) y reportes por `renderId` | csd-docs aún no existe | Adjuntos por referencia `fileId` a csd-docs, base64 solo para pequeños; se eliminan `renderId` y multipart ([ADR 0006](adr/0006-adjuntos-por-referencia-csd-docs.md), csd-mail 1.2) |
-| 2026-12-14 | Los reportes salen de un stub en carpeta local (una subcarpeta por `SourceApp`), no de `csd-reports` | `csd-reports` aún no existe | La implementación real de `IReportFileSource` contra `csd-reports`, que valide la pertenencia |
-| 2026-12-14 | `IReportFileSource` es un stub de carpeta (`FolderReportFileSource`) | `csd-reports` aún no existe | Implementación HTTP cuando exista el servicio |
+| 2026-12-21 | Los adjuntos base64 se siguen guardando en disco (`Attachments:Path`) | ES-19 solo integró `fileId` | ES-20: subirlos a File Service y quitar el disco |
+| 2026-12-21 | `FileService:BaseUrl` acepta `http` también en Production | File Service es interno y no tiene TLS (mismo criterio que csd-mail) | La key y los adjuntos viajan sin cifrar en la red interna; exigir `https` cuando File Service tenga certificado |
+| 2026-12-21 | La carpeta de temporales de adjuntos (`%TEMP%\csd-mail-fs`) solo restringe permisos en Windows | El servicio corre solo en Windows | Si se despliega en Linux, crear la carpeta con modo `700` y los archivos con `600` |
+| 2026-12-21 | `FileServiceBatchCache` vive en `Sending/` aunque usa `Storage/` y `Observability/` | Solo la usa el envío | Moverla a `Storage/` si otro módulo la necesita |
 | 2026-12-14 | La firma se codifica como HTML (`MailConfig` la insertaba sin codificar) | Seguridad | Aceptado |
 | 2026-12-15 | Sin paquete NuGet cliente: el estándar §6 pide uno con timeout, reintentos y circuit breaker | El consumidor solo manda el correo y le basta con que el servicio lo reciba; no reintenta ni espera el SMTP (ADR 0005, decisión 5) | Excepción solo para `csd-mail`; el estándar no cambia. `csd-reports` decide cuando se construya |
 | 2026-12-11 | Datos en el esquema `mail` de la base DataInsight, no en base propia (desviación de ADR 0001) | El equipo no quiere administrar otra base | Mover a base propia si la carga o la disponibilidad de DataInsight afectan al correo (ADR 0005) |
@@ -559,6 +540,7 @@ Servidor SMTP lento o saturado. Bajar `Sending:MaxPerMinute`; revisar `mail_send
 
 | Versión | Fecha | Cambio | ¿Rompe? |
 |---|---|---|---|
+| 1.2.0 | 2026-12-21 | Adjuntos por `fileId` de File Service (`/access` al aceptar, descarga y sha256 al enviar); se eliminan `renderId` y `multipart/form-data`; códigos `ATTACHMENT_NOT_FOUND`, `ATTACHMENT_FORBIDDEN`, `ATTACHMENT_EXPIRED`, `EMAIL_ATTACHMENT_EXPIRES_TOO_SOON`, `FILE_SERVICE_UNAVAILABLE`, `ATTACHMENT_CORRUPT`; check `fileservice`; script `database/mail/006` | Sí (`renderId`, `multipart`) |
 | 1.1.0 | 2026-12-15 | Documentación técnica publicada en `/docs/` (`docs-site`, `Docs:Path`) | No |
 | 1.1.0 | 2026-12-15 | Preparado para varias instancias: `Sending:MaxPerMinute` global (contado en SQL), check `storage` en `/health/ready`, candado de retención, `ReverseProxy:KnownProxies`/`KnownNetworks`; índice `IX_EmailAttempt_StartedAt` (script `database/mail/005`) | No |
 | 1.0.0 | 2026-12-15 | Despliegue: secretos `dpapi:`, `Monitoring:AllowedNetworks`, pipeline, scripts y dashboard (`deploy/`, [despliegue](despliegue.md)) | No |

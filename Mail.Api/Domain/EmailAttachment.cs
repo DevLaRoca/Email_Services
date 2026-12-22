@@ -11,6 +11,8 @@ public sealed class EmailAttachment
     public string? ContentId { get; set; }
     public AttachmentStorageKind StorageKind { get; set; }
     public string StorageRef { get; set; } = null!;
+    public string? Sha256 { get; set; }
+    public DateTime? ExpiresAt { get; set; }
     public DateTime? PurgedAt { get; set; }
 
     public EmailMessage Email { get; set; } = null!;

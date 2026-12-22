@@ -1,3 +1,4 @@
+using Mail.Api.Storage;
 using System.Net.Sockets;
 using Mail.Api.Sending;
 using MailKit;
@@ -47,9 +48,29 @@ public class SmtpErrorClassifierTests
         Assert.Equal((SendCodes.Config, false), SmtpErrorClassifier.Classify(new SendingConfigException("x")));
     }
 
+    [Theory]
+    [InlineData(FileServiceError.Unavailable, "ATTACHMENT_UNAVAILABLE", true)]
+    [InlineData(FileServiceError.Misconfigured, "ATTACHMENT_UNAVAILABLE", true)]
+    [InlineData(FileServiceError.NotFound, "ATTACHMENT_NOT_FOUND", false)]
+    [InlineData(FileServiceError.Expired, "ATTACHMENT_EXPIRED", false)]
+    [InlineData(FileServiceError.Forbidden, "ATTACHMENT_FORBIDDEN", false)]
+    [InlineData(FileServiceError.InvalidRequest, "ATTACHMENT_FORBIDDEN", false)]
+    public void FileService_SeClasificaPorError(FileServiceError error, string code, bool transient) =>
+        Assert.Equal((code, transient), SmtpErrorClassifier.Classify(new FileServiceException(error, null, null, "x")));
+
     [Fact]
-    public void OrigenDeReportesCaido_EsTransitorio() =>
-        Assert.Equal((SendCodes.AttachmentUnavailable, true), SmtpErrorClassifier.Classify(new Mail.Api.Storage.ReportSourceUnavailableException("x")));
+    public void FileServiceUnavailableConInnerTimeout_GanaLaReglaDeFileService() =>
+        Assert.Equal(("ATTACHMENT_UNAVAILABLE", true), SmtpErrorClassifier.Classify(
+            new FileServiceException(FileServiceError.Unavailable, null, null, "x", new TimeoutException())));
+
+    [Fact]
+    public void FileServiceNotFoundConInnerIO_GanaLaReglaDeFileService() =>
+        Assert.Equal(("ATTACHMENT_NOT_FOUND", false), SmtpErrorClassifier.Classify(
+            new FileServiceException(FileServiceError.NotFound, null, null, "x", new IOException())));
+
+    [Fact]
+    public void AdjuntoCorrupto_EsPermanente() =>
+        Assert.Equal(("ATTACHMENT_CORRUPT", false), SmtpErrorClassifier.Classify(new AttachmentCorruptException("x")));
 
     [Fact]
     public void Desconocida_FallaDeInmediato() =>

@@ -1,22 +1,19 @@
 using System.Globalization;
-using System.Text.Json;
 using Mail.Api.Emails;
 using Mail.Api.Emails.Contracts;
 using Mail.Api.Http;
 using Mail.Api.Security;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.Extensions.Options;
 
 namespace Mail.Api.Controllers;
 
 [ApiController]
 [Route("v1/emails")]
 [Authorize(Policy = ApiKeyDefaults.SendPolicy)]
-public sealed class EmailsController(IEmailService emails, IOptions<LimitsOptions> limits) : ControllerBase
+public sealed class EmailsController(IEmailService emails) : ControllerBase
 {
     private const string MetadataPrefix = "metadata.";
-    private const long Mb = 1024 * 1024;
 
     [HttpPost]
     [Consumes("application/json")]
@@ -24,61 +21,7 @@ public sealed class EmailsController(IEmailService emails, IOptions<LimitsOption
         [FromHeader(Name = "Idempotency-Key")] string? idempotencyKey,
         [FromBody] SendEmailRequest request,
         CancellationToken ct) =>
-        ToResult(await emails.EnqueueAsync(Caller(), idempotencyKey ?? string.Empty, request, [], HttpContext.GetCorrelationId(), ct));
-
-    [HttpPost]
-    [Consumes("multipart/form-data")]
-    [DisableFormValueBinding]
-    public async Task<IActionResult> SendMultipart(
-        [FromHeader(Name = "Idempotency-Key")] string? idempotencyKey,
-        CancellationToken ct)
-    {
-        // Tope antes de leer el form: MaxAttachmentMB + 2 MB (mismo valor que FormOptions.MultipartBodyLengthLimit).
-        var maxBytes = (limits.Value.MaxAttachmentMB + 2) * Mb;
-        if (Request.ContentLength > maxBytes)
-        {
-            throw TooLarge();
-        }
-
-        IFormCollection form;
-        try
-        {
-            form = await Request.ReadFormAsync(ct);
-        }
-        catch (InvalidDataException)
-        {
-            // Sin Content-Length (chunked): el límite de FormOptions corta la lectura.
-            throw TooLarge();
-        }
-
-        var json = form["email"].ToString();
-        SendEmailRequest? request = null;
-        if (!string.IsNullOrWhiteSpace(json))
-        {
-            try
-            {
-                request = JsonSerializer.Deserialize<SendEmailRequest>(json, JsonSerializerOptions.Web);
-            }
-            catch (JsonException)
-            {
-                request = null;
-            }
-        }
-
-        if (request is null)
-        {
-            throw new MailApiException(StatusCodes.Status400BadRequest, ErrorCodes.ValidationFailed, "La parte 'email' falta o no es un JSON válido");
-        }
-
-        var files = form.Files
-            .Select(f => new IncomingFile(f.FileName, f.ContentType, f.Length, f.OpenReadStream))
-            .ToList();
-        return ToResult(await emails.EnqueueAsync(Caller(), idempotencyKey ?? string.Empty, request, files, HttpContext.GetCorrelationId(), ct));
-    }
-
-    private MailApiException TooLarge() =>
-        new(StatusCodes.Status400BadRequest, EmailCodes.AttachmentTooLarge,
-            string.Create(CultureInfo.InvariantCulture, $"Los adjuntos superan el máximo de {limits.Value.MaxAttachmentMB} MB"));
+        ToResult(await emails.EnqueueAsync(Caller(), idempotencyKey ?? string.Empty, request, HttpContext.GetCorrelationId(), ct));
 
     [HttpGet("{id:guid}")]
     public async Task<ActionResult<EmailStatusResponse>> Get(Guid id, CancellationToken ct) =>

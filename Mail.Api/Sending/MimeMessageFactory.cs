@@ -5,11 +5,12 @@ using MimeKit;
 
 namespace Mail.Api.Sending;
 
-public sealed class MimeMessageFactory(IAttachmentStore store, IReportFileSource reports, IOptions<LayoutOptions> layout)
+public sealed class MimeMessageFactory(IAttachmentStore store, IOptions<LayoutOptions> layout)
 {
-    /// Lanza AttachmentUnavailableException si un adjunto no existe (Disk o Report),
-    /// ReportSourceUnavailableException si el origen de reportes no responde.
-    public async Task<MimeMessage> BuildAsync(EmailMessage email, string fromAddress, string? fromName, TestModeResult routing, CancellationToken ct)
+    /// Lanza AttachmentUnavailableException si un adjunto de disco no existe, FileServiceException si File Service
+    /// falla y AttachmentCorruptException si el sha256 descargado no coincide.
+    public async Task<MimeMessage> BuildAsync(EmailMessage email, string fromAddress, string? fromName, TestModeResult routing,
+        FileServiceBatchCache cache, CancellationToken ct)
     {
         var message = new MimeMessage();
         message.From.Add(new MailboxAddress(fromName ?? "", fromAddress));
@@ -48,10 +49,10 @@ public sealed class MimeMessageFactory(IAttachmentStore store, IReportFileSource
                 }
                 else
                 {
-                    var report = await reports.OpenAsync(attachment.StorageRef, email.SourceApp, ct).ConfigureAwait(false)
-                        ?? throw new AttachmentUnavailableException("Adjunto no disponible");
-                    content = report.Content;
-                    fallbackType = ContentType.TryParse(report.ContentType, out var reportType) ? reportType : new ContentType("application", "octet-stream");
+                    var tempPath = await cache.GetAsync(
+                        Guid.Parse(attachment.StorageRef), attachment.Sha256 ?? "", attachment.SizeBytes, email.CorrelationId, ct).ConfigureAwait(false);
+                    content = new FileStream(tempPath, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, useAsync: true);
+                    fallbackType = new ContentType("application", "octet-stream");
                 }
 
                 // MimeKit copia el contenido al agregar el adjunto: el archivo se cierra enseguida,

@@ -8,7 +8,7 @@ Resumen: el pipeline `azure-pipelines.yml` compila, prueba y genera un `.zip` au
 
 1. **Carpetas** (como administrador):
    ```powershell
-   'releases','config','attachments','logs','reports' | ForEach-Object { New-Item -ItemType Directory -Force -Path "D:\csd-mail\$_" }
+   'releases','config','attachments','logs' | ForEach-Object { New-Item -ItemType Directory -Force -Path "D:\csd-mail\$_" }
    ```
 2. **Cuenta de servicio**: una gMSA (`DOMINIO\svc-csd-mail$`, sin contraseña) o una cuenta normal.
 3. **Permisos** de la cuenta del servicio: escritura en `attachments` y `logs`; lectura en el resto; `config` solo para la cuenta del servicio y los administradores (ahí viven los secretos cifrados).
@@ -20,12 +20,12 @@ Resumen: el pipeline `azure-pipelines.yml` compila, prueba y genera un `.zip` au
    ```
 4. **Base de datos**: crear el login de Windows de la cuenta en el SQL Server del entorno, darle acceso a la base `DataInsight` y pedir al DBA que corra `database/mail/001` a `004` (el esquema `mail`).
 5. **Solo red interna (sin TLS)**: el servicio escucha HTTP en el puerto `5080` (`Kestrel:Endpoints:Http`). Es interno por decisión: nunca se publica a internet ni sale a internet (SMTP, SQL Server y Seq son internos). Sin TLS, la API key y el contenido de los correos viajan sin cifrar dentro de la red interna.
-6. **DNS y firewall**: nombre DNS interno apuntando al servidor; regla de entrada para el puerto `5080` solo desde la red interna; sin regla de NAT ni publicación hacia internet.
+6. **DNS y firewall**: nombre DNS interno apuntando al servidor; regla de entrada para el puerto `5080` solo desde la red interna; sin regla de NAT ni publicación hacia internet. Salida hacia File Service: si el servidor de csd-mail no está en la subred de ADFS-SERVER, agregar su IP a la regla de firewall del puerto `5090` de ADFS-SERVER.
 7. **Configuración**: copiar `deploy/appsettings.Production.example.json` a `D:\csd-mail\config\appsettings.Production.json` y completar los valores. Para `Smtp:Password` (y `Seq:ApiKey` si hace falta), **en ese servidor**:
    ```powershell
    .\protect-secret.ps1
    ```
-   Pegar la salida (`dpapi:…`) en el JSON. El cifrado es DPAPI `LocalMachine`: solo se descifra en esa misma máquina, por lo que el valor se genera en cada servidor. Cualquier proceso de esa máquina podría descifrarlo: la protección real es el permiso de la carpeta `config` (solo Administradores y la cuenta del servicio; `icacls <ruta>\config /inheritance:r /grant:r Administrators:F "<cuenta del servicio>:R"`). `TestMode:RedirectTo` debe quedar vacío en Producción. Este archivo nunca va a git.
+   Haga lo mismo con `FileService:ApiKey` (o defínala como variable de entorno `FileService__ApiKey` del servicio; es la key nueva de FS-42 paso 7, con `files:read`, `files:write`, `files:check-access`) y complete `FileService:BaseUrl`. En Production la API no arranca sin ambos. Pegar la salida (`dpapi:…`) en el JSON. El cifrado es DPAPI `LocalMachine`: solo se descifra en esa misma máquina, por lo que el valor se genera en cada servidor. Cualquier proceso de esa máquina podría descifrarlo: la protección real es el permiso de la carpeta `config` (solo Administradores y la cuenta del servicio; `icacls <ruta>\config /inheritance:r /grant:r Administrators:F "<cuenta del servicio>:R"`). `TestMode:RedirectTo` debe quedar vacío en Producción. Este archivo nunca va a git.
 8. **Instalar el servicio** (después de la primera publicación, para que exista `current\Mail.Api.exe`):
    ```powershell
    .\install-service.ps1 -Root D:\csd-mail -ServiceName csd-mail -Account DOMINIO\svc-csd-mail$

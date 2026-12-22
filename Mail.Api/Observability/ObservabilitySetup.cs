@@ -19,11 +19,13 @@ public static class ObservabilitySetup
         services.AddScoped<QueueStats>();
         services.AddHostedService<QueueStatsRefresher>();
         services.AddSingleton<SmtpHealthCheck>();
+        services.AddSingleton<FileServiceHealthCheck>();
         services.AddHealthChecks()
             .AddCheck<DatabaseHealthCheck>("database")
             .AddCheck<SmtpHealthCheck>("smtp")
             .AddCheck<QueueHealthCheck>("queue")
-            .AddCheck<StorageHealthCheck>("storage");
+            .AddCheck<StorageHealthCheck>("storage")
+            .AddCheck<FileServiceHealthCheck>("fileservice");
         services.AddOpenTelemetry().WithMetrics(metrics => metrics
             .AddMeter(MailMetrics.MeterName)
             .AddAspNetCoreInstrumentation()

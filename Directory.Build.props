@@ -10,7 +10,7 @@
     <Deterministic>true</Deterministic>
 
     <!-- Versión del servicio: expuesta luego en logs (ServiceVersion) y en /health/ready -->
-    <VersionPrefix>1.1.0</VersionPrefix>
+    <VersionPrefix>1.2.0</VersionPrefix>
     <Product>Mail.Services</Product>
   </PropertyGroup>
 </Project>
