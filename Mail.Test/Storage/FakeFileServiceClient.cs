@@ -39,7 +39,7 @@ public sealed class FakeFileServiceClient : IFileServiceClient
 
     private readonly ConcurrentDictionary<string, Guid> uploadsByKey = new();
 
-    public bool ProbeResult { get; set; } = true;
+    public FileServiceProbe ProbeResult { get; set; } = FileServiceProbe.Healthy;
 
     public int ProbeCalls { get; private set; }
 
@@ -119,7 +119,7 @@ public sealed class FakeFileServiceClient : IFileServiceClient
         return Task.FromResult(UploadTransform is null ? result : UploadTransform(result));
     }
 
-    public Task<bool> ProbeAsync(CancellationToken ct)
+    public Task<FileServiceProbe> ProbeAsync(CancellationToken ct)
     {
         ProbeCalls++;
         return Task.FromResult(ProbeResult);

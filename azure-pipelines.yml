@@ -1,13 +1,14 @@
-# PR hacia develop o main: solo Build (compila y prueba, sin publicar).
-# Merge (push) a develop: Build y publicación en pruebas. Las demás ramas solo a mano.
+# Flujo: se trabaja en develop -> PR hacia qa -> merge en qa.
+# PR hacia qa o main: solo Build (compila y prueba). Merge en qa: Build y publicación en pruebas.
+# Un push a develop no corre nada. Una ejecución manual publica solo si es de la rama qa.
 trigger:
   branches:
     include:
-      - develop
+      - qa
 pr:
   branches:
     include:
-      - develop
+      - qa
       - main
 
 parameters:
@@ -95,8 +96,8 @@ stages:
   - stage: Pruebas
     displayName: Pruebas
     dependsOn: Build
-    # En un PR no se publica: solo se valida que compile y pasen las pruebas.
-    condition: and(succeeded(), ne(variables['Build.Reason'], 'PullRequest'))
+    # Solo publica lo que ya está en qa (merge); en un PR o en otra rama solo corre Build.
+    condition: and(succeeded(), ne(variables['Build.Reason'], 'PullRequest'), eq(variables['Build.SourceBranch'], 'refs/heads/qa'))
     variables:
       version: $[ stageDependencies.Build.Build.outputs['setVersion.version'] ]
     jobs:

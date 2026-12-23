@@ -8,7 +8,7 @@ después (punto 6). Los valores entre `<…>` se reemplazan por los del entorno.
 - **Una vez por servidor, a mano** (punto 1): el sitio, el pool, sus variables de entorno, permisos, base y red, con el
   **Administrador de IIS** y el **Explorador de archivos**. PowerShell solo donde no hay pantalla (cifrar secretos,
   reiniciar IIS después del Hosting Bundle y la identidad gMSA del pool).
-- **Cada versión, automático** (punto 2): un merge a `develop` corre el pipeline, y el agente `WAP-LR2` deja la versión
+- **Cada versión, automático** (punto 2): un merge en `qa` corre el pipeline, y el agente `WAP-LR2` deja la versión
   en `D:\mail-services\releases\<versión>` y apunta el sitio a esa carpeta. Volver atrás es apuntarlo a la anterior.
 
 > La forma anterior (servicio de Windows con `deploy.ps1`, `install-service.ps1` y `rollback.ps1`) queda en el
@@ -246,7 +246,7 @@ Se crea una vez, apuntando a una carpeta vacía. El pipeline lo apunta después 
    | Nombre del sitio | `mail-services` |
    | Grupo de aplicaciones | **Seleccionar…** → `mail-services` |
    | Ruta de acceso física | `D:\mail-services\releases\inicial` |
-   | Enlace | Tipo `http`, Dirección IP *Todas las no asignadas*, Puerto `5080`, Nombre de host vacío (o el nombre DNS del servicio: entonces todos los clientes, y las pruebas del punto 4, deben usar ese nombre y no `localhost`, o IIS responde `400 Invalid Hostname`) |
+   | Enlace | Tipo `http`, Dirección IP **Todas las no asignadas**, Puerto `5080`, Nombre de host **vacío**. Con una IP fija o un nombre de host, IIS responde `400 Invalid Hostname` a `localhost` y las pruebas del punto 4 no funcionan tal cual |
    | Iniciar sitio web inmediatamente | marcado |
 
 3. Sobre el sitio `mail-services` → **Administrar sitio web → Configuración avanzada…** → **Precarga habilitada** =
@@ -272,14 +272,16 @@ por defecto `mail-services` y `D:\mail-services`). Si en el servidor usas otros,
 
 ## 2. Publicar una versión
 
-### 2.1 Automático: PR y merge a `develop`
+### 2.1 Automático: PR y merge en `qa`
 
 | Evento | Qué corre |
 |---|---|
-| Se crea o actualiza un **PR** hacia `develop` o `main` | solo **Build**: compila y corre las pruebas. No publica. El resultado aparece como *check* en el PR de GitHub |
-| **Merge** (push) a `develop` | **Build** y **Pruebas**: publica en `WAP-LR2` |
+| Push a `develop` | nada |
+| Se crea o actualiza un **PR** hacia `qa` o `main` | solo **Build**: compila y corre las pruebas. No publica. El resultado aparece como *check* en el PR de GitHub |
+| **Merge** en `qa` | **Build** y **Pruebas**: publica en `WAP-LR2` |
+| **Run pipeline** a mano | **Build** en cualquier rama; **Pruebas** solo si la rama es `qa` |
 
-Cada merge a `develop` corre el pipeline completo:
+Cada merge en `qa` corre el pipeline completo:
 
 1. **Build** (agente `CTOSCANO-LAP`): compila, corre las pruebas y deja el artefacto
    `mail-services` con `package\mail-services-<versión>.zip` y `scripts\`. La versión es
@@ -305,10 +307,8 @@ pierden: siguen en SQL y el worker nuevo los toma.
 
 Los scripts se pueden correr más de una vez.
 
-**Otra rama:** Azure DevOps → Pipelines → el pipeline → **Run pipeline** → elegir la rama → **Run**. Publica en pruebas
-igual que un merge.
-
-**Solo compilar, sin publicar:** **Run pipeline** → en **Stages to run** dejar solo **Build**.
+**Publicar de nuevo sin cambios:** Azure DevOps → Pipelines → el pipeline → **Run pipeline** → rama `qa` → **Run**. Otra
+rama solo compila: lo que se publica en pruebas es siempre lo que está en `qa`.
 
 ### 2.2 A mano (si el pipeline no está disponible)
 
@@ -334,7 +334,7 @@ de la versión anterior → **Aceptar** → **Grupos de aplicaciones** → `mail
 - **Cuál es la anterior:** la que dice `D:\mail-services\releases\previous.txt` (la escribe cada publicación).
 - **Cuándo:** si la versión nueva no arranca, el pipeline ya volvió solo. Esto es para cuando arrancó pero
   `/health/ready` o los correos fallan y no se resuelve rápido.
-- **El próximo merge vuelve a publicar:** si el problema está en `develop`, corregirlo o revertir el commit antes del
+- **El próximo merge vuelve a publicar:** si el problema está en `qa`, corregirlo o revertir el commit antes del
   siguiente merge.
 - **Cuidado con la base:** si la versión nueva corrió un script, la anterior puede necesitar que se revierta. Volver de
   1.3.0 a 1.2.0 requiere el `Down()` de la migración `FileServiceOnlyAttachments`, que no recupera las filas borradas,
@@ -343,10 +343,17 @@ de la versión anterior → **Aceptar** → **Grupos de aplicaciones** → `mail
 ## 4. Verificar después de publicar
 
 En el servidor (PowerShell; `jq` es opcional, solo ordena el JSON):
+
 ```powershell
 curl.exe -s -o NUL -w "%{http_code}`n" http://localhost:5080/health/live
 curl.exe -s http://localhost:5080/health/ready | jq
 ```
+Si responde `400 Invalid Hostname`, el enlace del sitio no es el del punto 1.9: tiene una IP fija (por ejemplo
+`192.168.2.18`) o un nombre de host, y IIS solo atiende lo que llega a esa IP o con ese nombre. Lo recomendado es volver
+a *Todas las no asignadas* y sin nombre de host (Administrador de IIS → sitio → **Enlaces…** → **Modificar…**): los
+demás equipos siguen entrando por la IP o el nombre del servidor. Si se deja la IP fija, las pruebas van a esa IP, y
+`/health/ready` y `/metrics` dan `404` hasta agregar esa IP en `Monitoring__AllowedNetworks__N`, porque solo responden al
+loopback y a esas redes.
 **Esperado:**
 - La primera da `200`.
 - La segunda: `"status": "Healthy"` y la versión publicada. En `checks` aparecen `database`, `smtp`, `queue` y
@@ -356,9 +363,74 @@ curl.exe -s http://localhost:5080/health/ready | jq
 Después:
 1. Desde una IP **no** incluida en `Monitoring:AllowedNetworks`, `/health/ready` debe dar `404`.
 2. `/metrics` desde Prometheus (o el servidor): aparecen `mail_enqueued_total`, `mail_queue_pending`, etc.
-3. Enviar un correo de prueba (`POST /v1/emails`), con y sin adjunto, y confirmar que llega a `TestMode:RedirectTo`.
+3. Enviar un correo de prueba, con y sin adjunto, y confirmar que llega a `TestMode:RedirectTo` (comandos abajo, en
+   *Correo de prueba*).
 4. Revisar Seq y `D:\mail-services\logs`: sin errores desde el arranque.
 5. `http://<servidor>:5080/docs/` responde `404`: por ahora el pipeline no publica la documentación técnica.
+
+**Correo de prueba.** En PowerShell (sirve Windows PowerShell 5.1 del servidor o PowerShell 7), en el servidor o en
+otro equipo de la red.
+
+1. Preparar la sesión. Pega la API key de prueba (la que diste de alta en `mail.ApiClient`) con **clic derecho**, no con
+   Ctrl+V:
+   ```powershell
+   $urlMail  = 'http://localhost:5080'   # desde otro equipo: 'http://192.168.2.18:5080'
+   $keyEnvio = Read-Host 'API key de prueba'
+
+   function Send-Mail($adjuntos) {
+     $cuerpo = @{ to = @('prueba@example.com'); subject = 'Prueba de publicacion mail-services'; body = @{ html = '<p>Prueba de publicacion</p>' } }
+     if ($adjuntos) { $cuerpo.attachments = @($adjuntos) }
+     $json = $cuerpo | ConvertTo-Json -Depth 5
+     $headers = @{ 'X-Api-Key' = $keyEnvio; 'Idempotency-Key' = [guid]::NewGuid().ToString() }
+     try {
+       $r = Invoke-WebRequest "$urlMail/v1/emails" -Method Post -UseBasicParsing -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($json)) -Headers $headers
+       Write-Host "HTTP $([int]$r.StatusCode)"; [Text.Encoding]::UTF8.GetString($r.RawContentStream.ToArray())
+     } catch {
+       # Sirve en Windows PowerShell 5.1 y en PowerShell 7: el cuerpo del error viene en ErrorDetails.
+       if ($_.Exception.Response) { Write-Host "HTTP $([int]$_.Exception.Response.StatusCode)" }
+       $resp = $_.Exception.Response
+       if ($_.ErrorDetails.Message) { $_.ErrorDetails.Message }
+       elseif ($resp -and $resp.PSObject.Methods['GetResponseStream']) { (New-Object IO.StreamReader($resp.GetResponseStream())).ReadToEnd() }
+       else { $_.Exception.Message }
+     }
+   }
+
+   function Get-Mail($id) {
+     $r = Invoke-WebRequest "$urlMail/v1/emails/$id" -UseBasicParsing -Headers @{ 'X-Api-Key' = $keyEnvio }
+     [Text.Encoding]::UTF8.GetString($r.RawContentStream.ToArray())
+   }
+   ```
+   **Esperado:** no imprime nada. Cada comando de abajo termina en `| jq`, que ordena el JSON. Si sale
+   `jq: command not found`, instalarlo con `winget install jqlang.jq` y abrir otra ventana (o quitar el `| jq`).
+
+2. Sin adjunto:
+   ```powershell
+   Send-Mail | jq
+   ```
+   **Esperado:** `HTTP 202` y un JSON con `"id"`. El destinatario `prueba@example.com` no recibe nada: con
+   `TestMode__RedirectTo`, todos los correos van a ese buzón.
+
+3. Con adjunto en base64 (una imagen PNG real de 1×1 píxel, no hace falta ningún archivo):
+   ```powershell
+   Send-Mail @{ fileName = 'pixel.png'; contentBase64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==' } | jq
+   ```
+   **Esperado:** `HTTP 202`. Si sale `503` con `"code": "FILE_SERVICE_UNAVAILABLE"`, revisar `fileservice` en
+   `/health/ready` (red o key).
+
+4. Confirmar el envío. Copia el `"id"` de cada respuesta y, después de unos segundos:
+   ```powershell
+   Get-Mail '<id>' | jq
+   ```
+   **Esperado:** `"status": "Sent"`. Y en el buzón de `TestMode__RedirectTo` llegan los dos correos, el segundo con
+   `pixel.png` adjunto.
+   - `"status": "Queued"`: el worker todavía no lo toma; esperar.
+   - `"status": "Failed"` o `"Retrying"`: el campo de error dice por qué (SMTP o File Service).
+
+| Respuesta | Causa |
+|---|---|
+| `HTTP 401` | API key de prueba incorrecta o no dada de alta en `mail.ApiClient` |
+| `HTTP 400 Invalid Hostname` (HTML) | la URL no coincide con el enlace del sitio (ver arriba) |
+| `HTTP 503` | SMTP o File Service caídos: ver `/health/ready` |
 
 **Si no arranca** (el navegador muestra `HTTP Error 500.30`, `500.31`, `502.5` o `503`):
 1. **Visor de eventos → Registros de Windows → Aplicación** → eventos de origen `IIS AspNetCore Module V2`. Ahí está

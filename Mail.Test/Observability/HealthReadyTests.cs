@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using Mail.Api.Domain;
 using Mail.Api.Sending;
+using Mail.Api.Storage;
 using Mail.Test.Db;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -41,7 +42,7 @@ public sealed class HealthReadyTests
         await using var own = await OwnDbAsync();
         Assert.SkipUnless(own.Available, Skip);
         using var factory = new DbApiFactory(own.ConnectionString, SmtpConfigured);
-        factory.FileService.ProbeResult = false;
+        factory.FileService.ProbeResult = FileServiceProbe.Unavailable;
 
         var (status, json) = await GetReadyAsync(factory);
 

@@ -9,6 +9,9 @@ public sealed partial class FileServiceClient : IFileServiceClient
 {
     private const string ForbiddenCode = "FILE_FORBIDDEN";
 
+    // App propia de la key de mail-services en File Service: solo se usa en el probe de la key.
+    private const string ProbeApp = "mail-service";
+
     private static readonly JsonSerializerOptions MetadataJson = new(JsonSerializerDefaults.Web);
 
     private readonly HttpClient http;
@@ -101,24 +104,51 @@ public sealed partial class FileServiceClient : IFileServiceClient
         }
     }
 
-    public async Task<bool> ProbeAsync(CancellationToken ct)
+    public async Task<FileServiceProbe> ProbeAsync(CancellationToken ct)
     {
         if (!TryBase(out var baseUri))
         {
-            return false;
+            return FileServiceProbe.Unavailable;
         }
 
-        using var timeout = StartTimeout(options.Value.AccessTimeoutSeconds, ct);
+        using (var timeout = StartTimeout(options.Value.AccessTimeoutSeconds, ct))
+        {
+            try
+            {
+                using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(baseUri, "health/ready"));
+                using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token).ConfigureAwait(false);
+                if (!response.IsSuccessStatusCode)
+                {
+                    return FileServiceProbe.Unavailable;
+                }
+            }
+            catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException)
+            {
+                LogProbeFailed(logger, ex);
+                return FileServiceProbe.Unavailable;
+            }
+        }
+
+        // La key: acceso a un archivo que no existe. File Service autentica antes de buscarlo, así que una key
+        // aceptada responde 404 (o 400/403 del archivo); solo 401 y 403 AUTH_SCOPE_MISSING son problemas de la key.
         try
         {
-            using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(baseUri, "health/ready"));
-            using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token).ConfigureAwait(false);
-            return response.IsSuccessStatusCode;
+            await CheckAccessAsync(Guid.Empty, ProbeApp, null, ct).ConfigureAwait(false);
+            return FileServiceProbe.Healthy;
         }
-        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException)
+        catch (FileServiceException ex)
         {
-            LogProbeFailed(logger, ex);
-            return false;
+            return ex switch
+            {
+                { Error: FileServiceError.Misconfigured, HttpStatus: 401 } => FileServiceProbe.KeyRejected,
+                { Error: FileServiceError.Misconfigured, HttpStatus: 403 } => FileServiceProbe.ScopeMissing,
+                { Error: FileServiceError.Unavailable or FileServiceError.Misconfigured } => FileServiceProbe.Unavailable,
+                _ => FileServiceProbe.Healthy,
+            };
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            return FileServiceProbe.Unavailable;
         }
     }
 
