@@ -67,23 +67,7 @@ stages:
             displayName: Pruebas
           - powershell: dotnet publish Mail.Api/Mail.Api.csproj -c Release -r win-x64 --self-contained true -o $(Agent.TempDirectory)/mail-services-app
             displayName: Publicar
-          - task: UseNode@1
-            displayName: Node.js 22
-            inputs:
-              version: 22.x
-          - powershell: |
-              npm ci
-              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-              npm audit --omit=dev --audit-level=high
-              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-              npm run build
-              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-              Copy-Item -Recurse dist "$(Agent.TempDirectory)/mail-services-app/docs-site"
-              if (-not $?) { exit 1 }
-            displayName: Documentación
-            workingDirectory: docs-site
-            env:
-              ASTRO_TELEMETRY_DISABLED: 1
+          # Documentación (docs-site) fuera por ahora: sin ella la API arranca igual y /docs/ responde 404.
           - powershell: |
               New-Item -ItemType Directory -Force -Path "$(Build.ArtifactStagingDirectory)/scripts" | Out-Null
               Copy-Item deploy/*.ps1 "$(Build.ArtifactStagingDirectory)/scripts"

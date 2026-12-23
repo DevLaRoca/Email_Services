@@ -276,7 +276,7 @@ por defecto `mail-services` y `D:\mail-services`). Si en el servidor usas otros,
 
 Cada merge (push) a `develop` corre el pipeline completo:
 
-1. **Build** (agente `CTOSCANO-LAP`): compila, corre las pruebas, arma la documentación y deja el artefacto
+1. **Build** (agente `CTOSCANO-LAP`): compila, corre las pruebas y deja el artefacto
    `mail-services` con `package\mail-services-<versión>.zip` y `scripts\`. La versión es
    `<VersionPrefix>-b<BuildId>`, por ejemplo `1.3.0-b123`.
 2. **Pruebas** (agente `WAP-LR2`): descarga el artefacto y corre `deploy\deploy-iis.ps1`, que:
@@ -353,7 +353,7 @@ Después:
 2. `/metrics` desde Prometheus (o el servidor): aparecen `mail_enqueued_total`, `mail_queue_pending`, etc.
 3. Enviar un correo de prueba (`POST /v1/emails`), con y sin adjunto, y confirmar que llega a `TestMode:RedirectTo`.
 4. Revisar Seq y `D:\mail-services\logs`: sin errores desde el arranque.
-5. Abrir `http://<servidor>:5080/docs/`: debe mostrar la documentación técnica.
+5. `http://<servidor>:5080/docs/` responde `404`: por ahora el pipeline no publica la documentación técnica.
 
 **Si no arranca** (el navegador muestra `HTTP Error 500.30`, `500.31`, `502.5` o `503`):
 1. **Visor de eventos → Registros de Windows → Aplicación** → eventos de origen `IIS AspNetCore Module V2`. Ahí está

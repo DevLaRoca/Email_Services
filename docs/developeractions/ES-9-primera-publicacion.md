@@ -28,7 +28,7 @@ el agente `WAP-LR2` con `deploy-iis.ps1`. Lo de IIS (pool, sitio, variables) se 
   - [x] Corre con **tu cuenta de Windows**, no como `NETWORK SERVICE`. Si está como servicio, reconfigurarlo con `config.cmd` usando tu cuenta. Sin eso no ve LocalDB, y la etapa *Build* falla en *Verificar LocalDB*.
   - [x] Tiene el SDK de .NET 10 (`dotnet --version` en esa máquina).
   - [x] `sqllocaldb info MSSQLLocalDB` funciona con esa cuenta.
-  - [x] Node.js: ya no hace falta instalarlo. El pipeline lo trae con la tarea `UseNode@1` (Node 22) antes de *Documentación*.
+  - [x] Node.js: no hace falta por ahora. El pipeline no arma la documentación técnica (`/docs/` responde `404`).
 - [ ] **Entorno** `mail-services-pruebas`: Pipelines → Environments → New environment (tipo *None*). Opcional: *Approvals and checks* con tu usuario, si no quieres que cada merge publique sin preguntar.
 - [ ] **Agente de despliegue** `WAP-LR2` (pool `modulos-datainsight`), despliegue §1.10:
   - [ ] En línea en Agent pools.
