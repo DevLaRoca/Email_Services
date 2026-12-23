@@ -272,9 +272,14 @@ por defecto `mail-services` y `D:\mail-services`). Si en el servidor usas otros,
 
 ## 2. Publicar una versión
 
-### 2.1 Automático: merge a `develop`
+### 2.1 Automático: PR y merge a `develop`
 
-Cada merge (push) a `develop` corre el pipeline completo:
+| Evento | Qué corre |
+|---|---|
+| Se crea o actualiza un **PR** hacia `develop` o `main` | solo **Build**: compila y corre las pruebas. No publica. El resultado aparece como *check* en el PR de GitHub |
+| **Merge** (push) a `develop` | **Build** y **Pruebas**: publica en `WAP-LR2` |
+
+Cada merge a `develop` corre el pipeline completo:
 
 1. **Build** (agente `CTOSCANO-LAP`): compila, corre las pruebas y deja el artefacto
    `mail-services` con `package\mail-services-<versión>.zip` y `scripts\`. La versión es

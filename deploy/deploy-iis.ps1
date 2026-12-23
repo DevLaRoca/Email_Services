@@ -40,6 +40,28 @@ function Restart-Pool {
     }
 }
 
+# Muestra por que no arranco: la respuesta de /health/live y los eventos de arranque del Visor de eventos.
+function Write-StartupDiagnostics([datetime]$Since) {
+    Write-Host '--- Respuesta de /health/live ---'
+    try {
+        $r = Invoke-WebRequest -Uri "http://localhost:$Port/health/live" -UseBasicParsing -TimeoutSec 10
+        Write-Host "HTTP $($r.StatusCode)"
+    }
+    catch {
+        if ($_.Exception.Response) { Write-Host "HTTP $([int]$_.Exception.Response.StatusCode)" }
+        Write-Host $_.Exception.Message
+    }
+    Write-Host '--- Visor de eventos (Aplicacion) desde la publicacion ---'
+    $events = Get-WinEvent -FilterHashtable @{ LogName = 'Application'; StartTime = $Since } -ErrorAction SilentlyContinue |
+        Where-Object { $_.ProviderName -match 'AspNetCore|\.NET Runtime|Application Error|WAS' } |
+        Select-Object -First 6
+    if (-not $events) { Write-Host 'Sin eventos de ASP.NET Core: revisar que el pool este iniciado y el Hosting Bundle instalado.' }
+    foreach ($e in $events) {
+        Write-Host "[$($e.TimeCreated.ToString('HH:mm:ss'))] $($e.ProviderName)"
+        Write-Host ($e.Message -split "`n" | Select-Object -First 25 | Out-String)
+    }
+}
+
 function Test-Live {
     Add-Type -AssemblyName System.Net.Http
     $deadline = (Get-Date).AddSeconds($HealthTimeoutSeconds)
@@ -67,14 +89,19 @@ $previous = (Get-Item $sitePath).physicalPath
 Write-Host "Version anterior: $previous"
 Set-Content -Path (Join-Path $releases 'previous.txt') -Value $previous -Encoding ASCII
 
+$deployStart = Get-Date
 Write-Host "Apuntando el sitio '$SiteName' a $target"
 Set-ItemProperty $sitePath -Name physicalPath -Value $target
 Restart-Pool
 
 if (-not (Test-Live)) {
+    Write-StartupDiagnostics -Since $deployStart
     Write-Host "##vso[task.logissue type=error]La version $Version no respondio /health/live en $HealthTimeoutSeconds s. Volviendo a $previous"
     Set-ItemProperty $sitePath -Name physicalPath -Value $previous
     Restart-Pool
+    if (-not (Test-Path (Join-Path $previous 'web.config'))) {
+        throw "Despliegue fallido. El sitio volvio a $previous, que no tiene una version publicada (primera publicacion). Ver el diagnostico de arriba."
+    }
     if (Test-Live) {
         throw "Despliegue fallido: se volvio a la version anterior ($previous). Revisar el Visor de eventos (origen 'IIS AspNetCore Module V2')."
     }

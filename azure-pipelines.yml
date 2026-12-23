@@ -1,9 +1,14 @@
-# Cada merge (push) a develop compila y publica en pruebas. main y las demás ramas solo a mano.
+# PR hacia develop o main: solo Build (compila y prueba, sin publicar).
+# Merge (push) a develop: Build y publicación en pruebas. Las demás ramas solo a mano.
 trigger:
   branches:
     include:
       - develop
-pr: none
+pr:
+  branches:
+    include:
+      - develop
+      - main
 
 parameters:
   - name: buildPool
@@ -90,6 +95,8 @@ stages:
   - stage: Pruebas
     displayName: Pruebas
     dependsOn: Build
+    # En un PR no se publica: solo se valida que compile y pasen las pruebas.
+    condition: and(succeeded(), ne(variables['Build.Reason'], 'PullRequest'))
     variables:
       version: $[ stageDependencies.Build.Build.outputs['setVersion.version'] ]
     jobs:

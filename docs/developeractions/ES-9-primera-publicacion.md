@@ -81,7 +81,7 @@ Todo como administrador. Detalle de cada paso en [despliegue §1](../despliegue.
 
 ## 5. Primera publicación
 
-Detalle en [despliegue §1.9](../despliegue.md#19-sitio-web) y [§2.1](../despliegue.md#21-automático-merge-a-develop).
+Detalle en [despliegue §1.9](../despliegue.md#19-sitio-web) y [§2.1](../despliegue.md#21-automático-pr-y-merge-a-develop).
 
 1. [x] Crear el **sitio** una vez (despliegue §1.9):
    - [x] Carpeta vacía `D:\mail-services\releases\inicial`.
