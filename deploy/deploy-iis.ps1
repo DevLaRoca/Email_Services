@@ -11,7 +11,6 @@ param(
     [string]$Root = 'D:\mail-services',
     [string]$SiteName = 'mail-services',
     [string]$AppPoolName = 'mail-services',
-    [int]$Port = 5080,
     [int]$Keep = 5,
     [int]$HealthTimeoutSeconds = 90
 )
@@ -31,6 +30,45 @@ $sitePool = (Get-Item $sitePath).applicationPool
 if ($sitePool -ne $AppPoolName) { throw "El sitio '$SiteName' usa el pool '$sitePool', no '$AppPoolName'" }
 if (Test-Path $target) { throw "La version $Version ya existe en $releases" }
 
+# /health/live se prueba contra el enlace http real del sitio (IP, puerto y nombre de host), como un cliente:
+# con nombre de host, IIS responde 400 "Invalid Hostname" a cualquier pedido que no lo traiga.
+$binding = Get-WebBinding -Name $SiteName -Protocol http | Select-Object -First 1
+if (-not $binding) { throw "El sitio '$SiteName' no tiene enlace http (ver docs/despliegue.md, punto 1.9)" }
+if ($binding.bindingInformation -notmatch '^(?<ip>.*):(?<port>\d+):(?<host>[^:]*)$') {
+    throw "Enlace del sitio no reconocido: $($binding.bindingInformation)"
+}
+$bindIp = $Matches.ip
+$bindPort = $Matches.port
+$bindHost = $Matches.host
+$connectIp = if ($bindIp -in @('', '*')) { '127.0.0.1' } elseif ($bindIp -match ':' -and $bindIp -notmatch '^\[') { "[$bindIp]" } else { $bindIp }
+$healthUrl = "http://${connectIp}:$bindPort/health/live"
+$hostHeader = if ($bindHost) { "${bindHost}:$bindPort" } else { $null }
+Write-Host "Enlace del sitio: $($binding.bindingInformation) -> se prueba $healthUrl$(if ($hostHeader) { " (Host: $hostHeader)" })"
+
+Add-Type -AssemblyName System.Net.Http
+
+# Devuelve @{ Status = <codigo o 0>; Body = <texto o mensaje de error> }
+function Invoke-Health {
+    $client = New-Object System.Net.Http.HttpClient
+    $client.Timeout = [TimeSpan]::FromSeconds(5)
+    $request = New-Object System.Net.Http.HttpRequestMessage([System.Net.Http.HttpMethod]::Get, $healthUrl)
+    if ($hostHeader) { $request.Headers.Host = $hostHeader }
+    try {
+        $response = $client.SendAsync($request).GetAwaiter().GetResult()
+        $body = $response.Content.ReadAsStringAsync().GetAwaiter().GetResult()
+        return @{ Status = [int]$response.StatusCode; Body = $body }
+    }
+    catch {
+        $inner = $_.Exception
+        while ($inner.InnerException) { $inner = $inner.InnerException }
+        return @{ Status = 0; Body = $inner.Message }
+    }
+    finally {
+        $request.Dispose()
+        $client.Dispose()
+    }
+}
+
 function Restart-Pool {
     if ((Get-WebAppPoolState -Name $AppPoolName).Value -eq 'Started') {
         Restart-WebAppPool -Name $AppPoolName
@@ -43,14 +81,11 @@ function Restart-Pool {
 # Muestra por que no arranco: la respuesta de /health/live y los eventos de arranque del Visor de eventos.
 function Write-StartupDiagnostics([datetime]$Since) {
     Write-Host '--- Respuesta de /health/live ---'
-    try {
-        $r = Invoke-WebRequest -Uri "http://localhost:$Port/health/live" -UseBasicParsing -TimeoutSec 10
-        Write-Host "HTTP $($r.StatusCode)"
-    }
-    catch {
-        if ($_.Exception.Response) { Write-Host "HTTP $([int]$_.Exception.Response.StatusCode)" }
-        Write-Host $_.Exception.Message
-    }
+    $r = Invoke-Health
+    Write-Host "HTTP $($r.Status)"
+    $text = [string]$r.Body
+    if ($text.Length -gt 500) { $text = $text.Substring(0, 500) }
+    Write-Host $text
     Write-Host '--- Visor de eventos (Aplicacion) desde la publicacion ---'
     $events = Get-WinEvent -FilterHashtable @{ LogName = 'Application'; StartTime = $Since } -ErrorAction SilentlyContinue |
         Where-Object { $_.ProviderName -match 'AspNetCore|\.NET Runtime|Application Error|WAS' } |
@@ -63,18 +98,9 @@ function Write-StartupDiagnostics([datetime]$Since) {
 }
 
 function Test-Live {
-    Add-Type -AssemblyName System.Net.Http
     $deadline = (Get-Date).AddSeconds($HealthTimeoutSeconds)
     while ((Get-Date) -lt $deadline) {
-        $client = New-Object System.Net.Http.HttpClient
-        $client.Timeout = [TimeSpan]::FromSeconds(5)
-        try {
-            if ($client.GetAsync("http://localhost:$Port/health/live").GetAwaiter().GetResult().StatusCode -eq 200) {
-                return $true
-            }
-        }
-        catch { }
-        finally { $client.Dispose() }
+        if ((Invoke-Health).Status -eq 200) { return $true }
         Start-Sleep -Seconds 2
     }
     return $false

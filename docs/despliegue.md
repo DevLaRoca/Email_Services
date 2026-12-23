@@ -246,7 +246,7 @@ Se crea una vez, apuntando a una carpeta vacía. El pipeline lo apunta después 
    | Nombre del sitio | `mail-services` |
    | Grupo de aplicaciones | **Seleccionar…** → `mail-services` |
    | Ruta de acceso física | `D:\mail-services\releases\inicial` |
-   | Enlace | Tipo `http`, Dirección IP *Todas las no asignadas*, Puerto `5080`, Nombre de host vacío |
+   | Enlace | Tipo `http`, Dirección IP *Todas las no asignadas*, Puerto `5080`, Nombre de host vacío (o el nombre DNS del servicio: entonces todos los clientes, y las pruebas del punto 4, deben usar ese nombre y no `localhost`, o IIS responde `400 Invalid Hostname`) |
    | Iniciar sitio web inmediatamente | marcado |
 
 3. Sobre el sitio `mail-services` → **Administrar sitio web → Configuración avanzada…** → **Precarga habilitada** =
@@ -288,7 +288,7 @@ Cada merge a `develop` corre el pipeline completo:
    1. descomprime el `.zip` en `D:\mail-services\releases\<versión>` y comprueba que trae `web.config`;
    2. anota la carpeta actual del sitio en `releases\previous.txt`;
    3. apunta el sitio `mail-services` a la carpeta nueva y reinicia el pool;
-   4. espera hasta 90 s a que `/health/live` responda `200`. **Si no responde, vuelve solo a la versión anterior** y
+   4. espera hasta 90 s a que `/health/live` responda `200`, probando contra el enlace real del sitio (IP, puerto y nombre de host). **Si no responde, vuelve solo a la versión anterior** y
       la etapa queda en rojo;
    5. borra las versiones viejas: conserva las últimas 5, y nunca la actual ni la anterior.
 
