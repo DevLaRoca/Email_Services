@@ -1,6 +1,6 @@
 /*
     mail — 004: baseline de EF Core
-    Servicio: csd-mail · ES-1
+    Servicio: mail-services · ES-1
     Base: DataInsight de cada entorno. Ejecutar CONECTADO a esa base, después de 001–002.
     Idempotente. Marca la migración InitialCreate como ya aplicada, porque las tablas
     las crean los scripts 002 y no `dotnet ef database update`.

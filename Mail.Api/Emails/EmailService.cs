@@ -683,7 +683,7 @@ public sealed partial class EmailService(
     [LoggerMessage(Level = LogLevel.Warning, Message = "File Service rechazó el adjunto {Attachment} para la app {SourceApp}: {Reason}")]
     private static partial void LogAttachmentRejected(ILogger logger, string attachment, string sourceApp, string reason);
 
-    [LoggerMessage(Level = LogLevel.Error, Message = "File Service mal configurado en csd-mail al validar o subir un adjunto")]
+    [LoggerMessage(Level = LogLevel.Error, Message = "File Service mal configurado en mail-services al validar o subir un adjunto")]
     private static partial void LogFileServiceMisconfigured(ILogger logger, Exception ex);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "File Service no disponible al validar o subir un adjunto")]

@@ -1,4 +1,4 @@
-# Análisis — cómo se envía correo hoy y qué necesita `csd-mail` para reemplazarlo
+# Análisis — cómo se envía correo hoy y qué necesita `mail-services` para reemplazarlo
 
 Fecha: 2026-12-11 · Contexto: ES-10 · Alcance: solo el envío de correo (no se revisó el resto de cada
 proyecto).
@@ -24,7 +24,7 @@ Hay **dos formas** de enviar hoy:
 | **B. `IEmailService` propio** (net10) | PortalClientes (CustomerPortalAPI) | `SmtpClient` con `SmtpSettings` de `appsettings` / variables de entorno |
 
 **Conclusión principal:** casi todo pasa por un único punto, `MailService` de ConfigServices. Si
-esa clase pasa a llamar a `csd-mail` por dentro (manteniendo sus firmas), **los 7 consumidores del
+esa clase pasa a llamar a `mail-services` por dentro (manteniendo sus firmas), **los 7 consumidores del
 camino A migran con solo actualizar el NuGet**, sin tocar su código. El camino B se migra con una
 clase adaptadora de `IEmailService`. Es la ruta de transición recomendada (§7).
 
@@ -57,7 +57,7 @@ En los módulos aparecen además envoltorios locales con otras formas (`SendEmai
 | **Errores** | `MailErrorType`: `InvalidConfiguration`, `NoRecipients`, `FailedRecipients`, `Timeout`, `SmtpError`, `Unknown`. Se registran en `SystemErrors` (`Specification = "Mail"`). |
 | **Remitente** | Siempre la cuenta de `ServerMail` (una por entorno). |
 
-### 2.3 Problemas actuales que `csd-mail` resuelve
+### 2.3 Problemas actuales que `mail-services` resuelve
 
 - **Síncrono**: el consumidor espera al SMTP (hasta 30 s). Si el SMTP falla, el correo se pierde.
 - **Sin reintentos ni idempotencia**: Tareas marca `SetSendDate` pero un job repetido reenvía.
@@ -78,7 +78,7 @@ En los módulos aparecen además envoltorios locales con otras formas (`SendEmai
   - `HtmlDigestJobBase`: **un** correo al grupo de la tarea con una tabla HTML en el cuerpo, sin
     adjunto. Plantilla del cuerpo en `ScheduledTaskEmailBody` con **marcadores `{{CLAVE}}`**
     (`TABLA`, `FILAS`, `FECHA`, `HORA`, `TAREA` + propios del job). → coincide con el formato elegido
-    para `csd-mail` (decisión 2).
+    para `mail-services` (decisión 2).
   - `JobReport` / `JobSalesRep`: un correo con el reporte adjunto.
 - **Modo prueba propio** (`App.config`: `Test:RedirectEmailTo`, `Test:MaxRecipients`): redirige To,
   **borra CC y BCC**, antepone `[PRUEBA]` al asunto y recorta destinatarios. No marca `SetSendDate`
@@ -106,7 +106,7 @@ En los módulos aparecen además envoltorios locales con otras formas (`SendEmai
 - Tiene `TemplateMailsController` (CRUD de `TemplateMail`) → es la pantalla de **"Plantillas de
   Correo"** de las capturas. **CSDPortal = DataInsight** (confirmado 2026-12-11).
 
-## 6. Qué cambia en `csd-mail` (propuesta)
+## 6. Qué cambia en `mail-services` (propuesta)
 
 | # | Necesidad detectada | Propuesta | Afecta |
 |---|---|---|---|
@@ -119,7 +119,7 @@ En los módulos aparecen además envoltorios locales con otras formas (`SendEmai
 | 7 | Correos con contraseñas | `sensitive: true`: el cuerpo no se loguea, no se devuelve en `GET` y se borra al quedar `Sent`. Recomendar a los consumidores cambiar a enlaces de un solo uso (deuda de ellos) | Fase 1, 3, 6 |
 | 8 | Modo prueba de Tareas | Llevar al servicio el comportamiento completo: redirigir To, **vaciar CC/BCC**, prefijo `[PRUEBA]` en el asunto, máximo de destinatarios | Fase 4 |
 | 9 | `bool` / `MailResult` inmediato | El servicio responde `202` (encolado). ~~El cliente ofrece `SendAsync` (devuelve el id) y `SendAndWaitAsync(timeout)` (consulta el estado) para quien necesite el resultado real. `MailErrorType` ↔ `lastError.code`: `NoRecipients`→`EMAIL_NO_VALID_RECIPIENTS`, `FailedRecipients`→`PartiallySent`/`SMTP_REJECTED`, `Timeout`→`SMTP_TIMEOUT`, `SmtpError`→`SMTP_ERROR`, `InvalidConfiguration`→`SMTP_CONFIG`~~ El consumidor solo necesita saber que el servicio recibió el correo; el motivo de un fallo se ve en el servicio (`lastError.code`) | Fase 3, 7 |
-| 10 | `srv` (código de entorno) y key compartida | Desaparecen: cada entorno tiene su instancia de `csd-mail` y cada aplicación su propia API key | Fase 2, 9 |
+| 10 | `srv` (código de entorno) y key compartida | Desaparecen: cada entorno tiene su instancia de `mail-services` y cada aplicación su propia API key | Fase 2, 9 |
 | 11 | Pantallas de administración (plantillas y cuenta SMTP) | API de administración `/v1/admin/templates` (CRUD) con un permiso distinto al de envío, para que DataInsight siga siendo la pantalla. Cuenta SMTP: **fuera de la API** (configuración protegida del servidor); la pantalla "Cuentas de Correo" pasa a mostrar solo estado (host, puerto, salud) | Nueva fase |
 | 12 | Migración de datos | Script que copia `dbo.TemplateMail` → `mail.EmailTemplate` (genera `Key` desde `Description`, guarda `LegacyTemplateId`) | Nueva fase |
 

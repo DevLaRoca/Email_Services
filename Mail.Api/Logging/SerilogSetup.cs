@@ -20,7 +20,7 @@ public static class SerilogSetup
             cfg.ReadFrom.Configuration(configuration)
                 .Enrich.FromLogContext()
                 .Enrich.WithMachineName()
-                .Enrich.WithProperty("Service", "csd-mail")
+                .Enrich.WithProperty("Service", "mail-services")
                 .Enrich.WithProperty("ServiceVersion", version)
                 .Enrich.WithProperty("Environment", environmentName)
                 .WriteTo.Console(formatProvider: CultureInfo.InvariantCulture);

@@ -8,12 +8,12 @@ internal static class RetentionLock
 {
     private const string AcquireSql = """
         DECLARE @r int;
-        EXEC @r = sp_getapplock @Resource = N'csd-mail:retention', @LockMode = N'Exclusive', @LockOwner = N'Session', @LockTimeout = 0;
+        EXEC @r = sp_getapplock @Resource = N'mail-services:retention', @LockMode = N'Exclusive', @LockOwner = N'Session', @LockTimeout = 0;
         SELECT @r AS [Value];
         """;
 
     private const string ReleaseSql = """
-        EXEC sp_releaseapplock @Resource = N'csd-mail:retention', @LockOwner = N'Session';
+        EXEC sp_releaseapplock @Resource = N'mail-services:retention', @LockOwner = N'Session';
         """;
 
     // Requiere la conexión del contexto ya abierta (OpenConnectionAsync); el candado es de sesión.

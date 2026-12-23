@@ -25,7 +25,7 @@ Problemas concretos:
 
 ## Decisión
 
-Correo y reportes se convierten en dos servicios HTTP propios, `csd-mail` y `csd-reports`, con
+Correo y reportes se convierten en dos servicios HTTP propios, `mail-services` y `csd-reports`, con
 cliente NuGet liviano. Los módulos los consumen por red en lugar de ejecutar esa lógica dentro de su
 proceso. Ambos cumplen el [estándar de servicio](../estandar-servicio.md).
 
@@ -41,7 +41,7 @@ inicial es tres (correo, reportes, scheduler).
 |---|---|
 | Seguir en la librería, mejorando versionado | Resuelve la distribución de arreglos solo si todos actualizan; no da visibilidad central ni saca Crystal de cada proyecto |
 | Un servicio por módulo de negocio (microservicios completos) | Demasiados despliegues para el equipo; los dominios comparten base de datos y se llamarían entre sí todo el tiempo |
-| Proveedor externo de correo (SendGrid, etc.) | Puede ser el transporte detrás de `csd-mail` más adelante; no reemplaza la cola, el estado ni el modo prueba centralizados |
+| Proveedor externo de correo (SendGrid, etc.) | Puede ser el transporte detrás de `mail-services` más adelante; no reemplaza la cola, el estado ni el modo prueba centralizados |
 
 ## Consecuencias
 

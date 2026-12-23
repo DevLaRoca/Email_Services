@@ -1,6 +1,6 @@
 /*
     mail — 007: adjuntos solo en File Service
-    Servicio: csd-mail · ES-20
+    Servicio: mail-services · ES-20
     Base: DataInsight de cada entorno. Ejecutar CONECTADO a esa base, después de 001–006. Ejecutar ANTES de desplegar 1.3.0.
     Idempotente. Qué borra: pasa a 'Cancelled' los correos 'Queued' o 'Sending' que tengan un adjunto 'disk', borra
     todas las filas de EmailAttachment con StorageKind 'disk' (los archivos de la carpeta attachments no se tocan:

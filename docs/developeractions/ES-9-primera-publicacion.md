@@ -1,4 +1,4 @@
-# Acciones del desarrollador — primera publicación de `csd-mail` en pruebas (ES-9)
+# Acciones del desarrollador — primera publicación de `mail-services` en pruebas (ES-9)
 
 Lista de lo que hay que hacer **a mano** antes y durante la primera publicación en el servidor de pruebas (`WAP-LR2`).
 La API se aloja en **IIS** (sitio y pool `mail-services`, puerto `5080`) y se configura con el **Administrador de IIS** y
@@ -66,7 +66,7 @@ Todo como administrador. Detalle de cada paso en [despliegue §1](../despliegue.
     - [ ] `Smtp__Password` → `dpapi:…`.
     - [ ] `FileService__BaseUrl` → `http://ADFS-SERVER:5090`, o `http://localhost:5090` si File Service corre en el mismo servidor.
     - [ ] `FileService__ApiKey` → `dpapi:…`.
-    - [ ] `Logging__File__Path` → `D:\mail-services\logs\csd-mail-.log`.
+    - [ ] `Logging__File__Path` → `D:\mail-services\logs\mail-services-.log`.
     - [ ] `TestMode__RedirectTo` → **tu correo** mientras se prueba, para que ningún correo llegue a destinatarios reales.
     - [ ] `Monitoring__AllowedNetworks__0` → IP del Prometheus de pruebas. No crearla si Prometheus corre en este mismo servidor.
     - [ ] `Seq__ServerUrl` (y `Seq__ApiKey` → `dpapi:…` si Seq la pide).
@@ -87,9 +87,9 @@ Detalle en [despliegue §1.9](../despliegue.md#19-sitio-web) y [§2.1](../despli
    - [x] Carpeta vacía `D:\mail-services\releases\inicial`.
    - [x] Administrador de IIS → **Sitios → Agregar sitio web…** → nombre `mail-services`, pool `mail-services`, ruta física `D:\mail-services\releases\inicial`, enlace `http`, puerto `5080`, sin nombre de host.
    - [x] En el sitio → **Configuración avanzada** → **Precarga habilitada** = `True`.
-2. [ ] Merge (o push) a `develop` → el pipeline arranca solo. También sirve **Run pipeline** → rama `develop`, con las dos etapas.
-3. [ ] *Build* en verde.
-4. [ ] *Pruebas*: aprobar si el entorno lo pide. El paso *Desplegar en IIS* termina con `Version <versión> en linea`.
+2. [x] Merge (o push) a `develop` → el pipeline arranca solo. También sirve **Run pipeline** → rama `develop`, con las dos etapas.
+3. [x] *Build* en verde.
+4. [x] *Pruebas*: aprobar si el entorno lo pide. El paso *Desplegar en IIS* termina con `Version <versión> en linea`.
 5. [ ] En el Administrador de IIS, la ruta física del sitio ahora es `D:\mail-services\releases\<versión>`.
 
 ## 6. Verificación y monitoreo
@@ -105,7 +105,7 @@ Detalle en [despliegue §1.9](../despliegue.md#19-sitio-web) y [§2.1](../despli
   - [ ] Volver a poner la ruta física de la primera (la dice `D:\mail-services\releases\previous.txt`) y reciclar el pool.
   - [ ] `/health/ready` muestra la versión anterior.
 - [ ] **Prometheus de pruebas**: agregar el job de `deploy/prometheus-scrape.example.yml` (`http://<servidor>:5080/metrics`, 30 s) y confirmar que el target está `UP`.
-- [ ] **Grafana de pruebas**: importar `deploy/grafana/csd-mail-dashboard.json` con el datasource de Prometheus. Los paneles muestran datos.
+- [ ] **Grafana de pruebas**: importar `deploy/grafana/mail-services-dashboard.json` con el datasource de Prometheus. Los paneles muestran datos.
 - [ ] **Alertas de Grafana** con punto de contacto **Teams** (reglas en [despliegue §5](../despliegue.md#5-monitoreo)): servicio caído, cola atascada, SMTP fallando. Disparar una de prueba y confirmar que llega al canal.
 - [ ] Anotar la fecha de la primera publicación en la tabla de [despliegue §7](../despliegue.md#7-primera-publicación) y en el historial de `docs/servicio-correo.md` §12.
 

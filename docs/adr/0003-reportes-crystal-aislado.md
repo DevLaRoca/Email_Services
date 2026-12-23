@@ -45,7 +45,7 @@ dependa del reciclado de IIS.
 
 **Empeora o cuesta:**
 - Se mantiene un componente en net48 durante la transición.
-- Pasar archivos por red (mitigado: `csd-mail` toma el archivo directo por `renderId`).
+- Pasar archivos por red (mitigado: `mail-services` toma el archivo directo por `renderId`).
 
 **Hay que vigilar:**
 - Memoria del proceso y límite de trabajos de Crystal.

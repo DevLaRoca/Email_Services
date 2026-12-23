@@ -93,10 +93,10 @@ Esperado: `201`. Si se repite el mismo comando: `200`.
 - Límite por archivo configurable (`FileService:MaxUploadMB`, 10 por defecto), validado antes de subir → `EMAIL_ATTACHMENT_TOO_LARGE`.
 - Enviar `expectedSha256` calculado localmente. Así sobra la comparación posterior a la respuesta.
 - La `Idempotency-Key` hex SHA-256 (64 caracteres) cumple el patrón.
-- El reintento del consumidor después de 24 h con la misma key de correo ya lo resuelve la búsqueda por idempotencia de csd-mail.
+- El reintento del consumidor después de 24 h con la misma key de correo ya lo resuelve la búsqueda por idempotencia de mail-services.
 - `FILE_INFECTED` → definitivo: `400 EMAIL_ATTACHMENT_INVALID` (o un código propio; decidir en el spec).
-- La key nueva reemplaza a la de ES-19 en `FileService:ApiKey`; ES-19 puede usarla desde el inicio. Cada app admite 2 keys vigentes, así que no hay corte: la anterior se revoca cuando csd-mail ya use la nueva.
+- La key nueva reemplaza a la de ES-19 en `FileService:ApiKey`; ES-19 puede usarla desde el inicio. Cada app admite 2 keys vigentes, así que no hay corte: la anterior se revoca cuando mail-services ya use la nueva.
 - `429 TOO_MANY_UPLOADS` llega con `Retry-After: 5`. Es el único 429 de File Service: no hay rate limit por minuto, y `/access` y la descarga nunca responden 429.
-- **ADR nuevo de csd-mail** (lo recomienda File Service): base64 se sube a File Service y csd-mail no guarda archivos, lo que reemplaza la parte de ADR 0006 sobre base64 pequeño en csd-mail.
-- Traducción de errores de subida a códigos de csd-mail: sección 4b de la guía actualizada de File Service (su repo).
-- Red: el firewall de ADFS-SERVER en el puerto 5090 solo acepta su subred y las IP de la regla. Si el servidor de csd-mail está en otra subred, hay que agregar su IP.
+- **ADR nuevo de mail-services** (lo recomienda File Service): base64 se sube a File Service y mail-services no guarda archivos, lo que reemplaza la parte de ADR 0006 sobre base64 pequeño en mail-services.
+- Traducción de errores de subida a códigos de mail-services: sección 4b de la guía actualizada de File Service (su repo).
+- Red: el firewall de ADFS-SERVER en el puerto 5090 solo acepta su subred y las IP de la regla. Si el servidor de mail-services está en otra subred, hay que agregar su IP.

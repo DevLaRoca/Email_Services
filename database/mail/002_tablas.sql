@@ -1,6 +1,6 @@
 /*
     mail — 002: tablas del esquema mail
-    Servicio: csd-mail · Modelo: docs/servicio-correo.md §5 · ES-1
+    Servicio: mail-services · Modelo: docs/servicio-correo.md §5 · ES-1
     Base: DataInsight de cada entorno (pruebas: Test_DataInsight). Ejecutar CONECTADO a esa base.
     Idempotente: crea solo lo que no existe. Requiere 001_crear_esquema.sql.
     Con sqlcmd usar -I (QUOTED_IDENTIFIER ON): el índice filtrado de EmailTemplate lo requiere.

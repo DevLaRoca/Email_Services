@@ -1,4 +1,4 @@
-# `csd-mail` — servicio de correo
+# `mail-services` — servicio de correo
 
 Estado: **1.0.0 — listo para instalar**. Cumple el [estándar de servicio](estandar-servicio.md). Decisiones de diseño:
 [ADR 0002](adr/0002-correo-asincrono-outbox.md), [ADR 0005](adr/0005-decisiones-implementacion-correo.md).
@@ -82,10 +82,10 @@ Header obligatorio: `Idempotency-Key: <texto único por correo lógico>`.
   y en el HTML `<img src="cid:logo">`.
 - Remitente: el `FromAddress` / `FromName` configurado para la aplicación (API key).
 - Cada adjunto lleva exactamente uno de `fileId` (archivo en File Service) o `contentBase64`; ambos o ninguno da `400 EMAIL_ATTACHMENT_INVALID`.
-  El base64 admite hasta `FileService:MaxUploadMB` (10 MB) por archivo; csd-mail lo sube a File Service al aceptar el correo. Los tipos aceptados los decide File Service
+  El base64 admite hasta `FileService:MaxUploadMB` (10 MB) por archivo; mail-services lo sube a File Service al aceptar el correo. Los tipos aceptados los decide File Service
   (por defecto pdf, png, jpg, gif, webp, tif, txt, csv, xlsx, xls, docx, doc, rtf, zip, xml y json); sin `contentType` se infiere por la extensión y una extensión desconocida se sube como `application/octet-stream`.
   `fileName` es obligatorio con base64; con `fileId` es opcional (se usa el de File Service). `renderId` y `multipart/form-data` ya no existen (`multipart` responde `415`).
-- Con `fileId`, el productor del archivo da antes un grant de lectura de 7 días a `mail-service`; csd-mail valida cada `fileId` al aceptar
+- Con `fileId`, el productor del archivo da antes un grant de lectura de 7 días a `mail-service`; mail-services valida cada `fileId` al aceptar
   (`GET /v1/files/{id}/access?app={sourceApp}`, sin descargar) y guarda tamaño, sha256 y vencimiento. El archivo se descarga al enviar y se verifica su sha256.
   Si el grant vence antes de un reenvío manual, el reenvío falla con `ATTACHMENT_FORBIDDEN`.
 - `metadata` es libre y se puede buscar después (sirve para responder "¿le llegó al cliente X?").
@@ -193,9 +193,9 @@ La cuenta SMTP no se modifica por API: se configura en el servidor (§7).
 
 ### 3.1 Cómo integrarse (consumidores)
 
-`csd-mail` **no tiene paquete cliente** (ADR 0005, decisión 5): cada aplicación llama a la API con su propio `HttpClient`. El consumidor manda el correo y le basta saber que el servicio lo **recibió** o lo **rechazó**. Enviar, reintentar contra el SMTP y averiguar por qué no salió un correo es trabajo del servicio, no del consumidor.
+`mail-services` **no tiene paquete cliente** (ADR 0005, decisión 5): cada aplicación llama a la API con su propio `HttpClient`. El consumidor manda el correo y le basta saber que el servicio lo **recibió** o lo **rechazó**. Enviar, reintentar contra el SMTP y averiguar por qué no salió un correo es trabajo del servicio, no del consumidor.
 
-**1. Regla de oro.** Recibido (`202`/`200`) = el correo es responsabilidad de `csd-mail`. El consumidor no espera a que salga, no consulta `GET /v1/emails/{id}` para decidir qué hacer y no vuelve a mandarlo. Ese endpoint es para soporte e historial.
+**1. Regla de oro.** Recibido (`202`/`200`) = el correo es responsabilidad de `mail-services`. El consumidor no espera a que salga, no consulta `GET /v1/emails/{id}` para decidir qué hacer y no vuelve a mandarlo. Ese endpoint es para soporte e historial.
 
 **2. Qué mandar.** `POST /v1/emails` con:
 
@@ -228,7 +228,7 @@ JSON. Adjuntos grandes: súbalos a File Service y mande su `fileId` (§3).
 
 ```csharp
 // Program.cs
-builder.Services.AddHttpClient("csd-mail", (sp, http) =>
+builder.Services.AddHttpClient("mail-services", (sp, http) =>
 {
     var config = sp.GetRequiredService<IConfiguration>();
     http.BaseAddress = new Uri(config["CsdMail:BaseUrl"]!);   // p. ej. http://mail.csd.interno:5080/
@@ -239,7 +239,7 @@ builder.Services.AddHttpClient("csd-mail", (sp, http) =>
 // Donde se envía el correo
 public async Task<Guid> EnviarAsync(string idempotencyKey, string? correlationId, CancellationToken ct)
 {
-    var http = httpClientFactory.CreateClient("csd-mail");
+    var http = httpClientFactory.CreateClient("mail-services");
     using var request = new HttpRequestMessage(HttpMethod.Post, "v1/emails")
     {
         Content = JsonContent.Create(new
@@ -264,7 +264,7 @@ public async Task<Guid> EnviarAsync(string idempotencyKey, string? correlationId
     }
 
     var problem = await response.Content.ReadAsStringAsync(ct);    // problem+json: code y correlationId
-    logger.LogError("csd-mail rechazó el correo: {Status} {Problem}", (int)response.StatusCode, problem);
+    logger.LogError("mail-services rechazó el correo: {Status} {Problem}", (int)response.StatusCode, problem);
     throw new InvalidOperationException($"No se pudo enviar el correo ({(int)response.StatusCode}).");
 }
 ```
@@ -310,7 +310,7 @@ public static async Task<Guid> EnviarAsync(string idempotencyKey, string correla
                 return Guid.Parse((string)JObject.Parse(body)["id"]);   // recibido: nada más que hacer
             }
 
-            throw new InvalidOperationException("csd-mail rechazó el correo: " + (int)response.StatusCode + " " + body);
+            throw new InvalidOperationException("mail-services rechazó el correo: " + (int)response.StatusCode + " " + body);
         }
     }
 }
@@ -343,7 +343,7 @@ el problema de duplicados documentado en `EVALUACION_ARQUITECTURA.md` §1.3.
 | `EmailTemplate` | id, key (único), legacyTemplateId, description, subject, html, defaultTo, defaultCc, defaultBcc, active, updatedAt, updatedBy |
 | `ApiClient` | sourceApp, keyHash, permisos (`send` / `admin`), fromAddress, fromName, activo, límites |
 
-csd-mail no guarda archivos: los adjuntos base64 se suben a File Service y la tabla solo guarda la referencia. `EmailTemplate` se puebla migrando `dbo.TemplateMail` (misma base).
+mail-services no guarda archivos: los adjuntos base64 se suben a File Service y la tabla solo guarda la referencia. `EmailTemplate` se puebla migrando `dbo.TemplateMail` (misma base).
 El usuario del servicio solo tiene permisos sobre el esquema `mail`. Scripts: `database/mail/`.
 
 Retención: cuerpo 30 días y adjuntos marcados como purgados (`PurgedAt`; el archivo lo retiene File Service); metadatos y estados 1 año.
@@ -416,10 +416,10 @@ sin CC ni BCC, con `[PRUEBA] ` en el asunto y un recuadro con el ambiente y los 
 | `Retention:RunAtHour`, `Retention:BatchSize` | 2, 500 | hora local de la corrida diaria y tamaño de lote |
 | `Layout:DefaultSignature` | `Departamento de Sistemas` | firma cuando el pedido no trae `signature`; vacía = sin firma |
 | `Seq:ServerUrl`, `Seq:ApiKey` | `http://seq:5341` | vacío = sin Seq |
-| `Logging:File:Path`, `Logging:File:RetainedDays` | `logs/csd-mail-.log`, 30 | vacío = sin archivo; ruta relativa a la carpeta de la aplicación |
+| `Logging:File:Path`, `Logging:File:RetainedDays` | `logs/mail-services-.log`, 30 | vacío = sin archivo; ruta relativa a la carpeta de la aplicación |
 | `Docs:Path` | vacío | carpeta del sitio de documentación compilado; vacío = `docs-site` junto al ejecutable. Si la carpeta no existe, `/docs` responde 404 y el servicio arranca igual |
 | `Monitoring:AllowedNetworks` | `["10.0.6.0/24"]` | IP o CIDR desde donde se permite `/health/ready` y `/metrics` (el loopback siempre); el resto recibe `404`. Vacía = sin restricción solo en Development; en otro ambiente, vacía = solo loopback (con un Warning al arrancar). Con balanceador, configurar `ReverseProxy:KnownProxies`/`KnownNetworks`, porque `RemoteIpAddress` sería la del balanceador |
-| Prefijo `dpapi:` | `dpapi:<base64>` | cualquier valor de configuración con este prefijo se descifra al arrancar (DPAPI `LocalMachine`, entropía `csd-mail`); se genera con `deploy/protect-secret.ps1` en el mismo servidor. Un valor inválido corta el arranque nombrando la clave |
+| Prefijo `dpapi:` | `dpapi:<base64>` | cualquier valor de configuración con este prefijo se descifra al arrancar (DPAPI `LocalMachine`, entropía `csd-mail`, nombre anterior del servicio, que se conserva para no invalidar los secretos ya cifrados); se genera con `deploy/protect-secret.ps1` en el mismo servidor. Un valor inválido corta el arranque nombrando la clave |
 | `Kestrel:Endpoints:Http` | `Url` `http://*:5080` | Solo como servicio de Windows ([despliegue](despliegue.md), anexo A). En IIS no se configura: el puerto lo da el enlace del sitio, y el resto de la configuración va en variables de entorno del pool. Solo red interna, sin TLS |
 | `Scalar:ApiKey` | | solo Development, en user-secrets (`dotnet user-secrets set Scalar:ApiKey "<key>" --project Mail.Api`); nunca en `appsettings*.json` |
 
@@ -467,10 +467,10 @@ OpenTelemetry). Prometheus las raspa; Grafana las grafica.
 
 En Prometheus los counters salen con sufijo `_total`; los instrumentos no llevan unidad para que el exporter no agregue sufijos. `mail_queue_pending` tiene una serie por `priority` (`High`, `Normal`, `Low`) y cuenta los `Queued`. `oldestPendingSeconds` (también `mail_queue_oldest_seconds`) es la antigüedad del `Queued` con `NextAttemptAt` vencido más viejo; un reintento programado a futuro no cuenta como atascado. Los reintentos transitorios no suman a `mail_failed_total`.
 
-Dashboard Grafana: enviados/fallidos por hora y por aplicación, cola pendiente, errores por código. Está en `deploy/grafana/csd-mail-dashboard.json` (importable).
+Dashboard Grafana: enviados/fallidos por hora y por aplicación, cola pendiente, errores por código. Está en `deploy/grafana/mail-services-dashboard.json` (importable).
 
 Búsquedas útiles en Seq:
-- `Service = 'csd-mail' and @Level = 'Error'`
+- `Service = 'mail-services' and @Level = 'Error'`
 - `CorrelationId = '…'` — toda la historia de un envío.
 - `EmailId = '…'`
 
@@ -488,7 +488,7 @@ Búsquedas útiles en Seq:
 | Cola atascada | `mail_queue_oldest_seconds` > 900 |
 | SMTP fallando | > 10 % `mail_failed_total` en 15 min, o `smtp` Unhealthy en `ready` |
 
-El canal de alertas de `csd-mail` **no** puede ser `csd-mail` (webhook de Teams o SMTP directo).
+El canal de alertas de `mail-services` **no** puede ser `mail-services` (webhook de Teams o SMTP directo).
 
 ## 10. Runbook
 
@@ -529,18 +529,18 @@ Servidor SMTP lento o saturado. Bajar `Sending:MaxPerMinute`; revisar `mail_send
 | 2026-12-14 | El contrato se publica en `/scalar` (Scalar), el estándar dice `/swagger` | .NET 10 trae OpenAPI nativo; Scalar es la interfaz elegida | Desviación menor; actualizar el estándar o aceptarla |
 | 2026-12-14 | Búsqueda por `metadata` sin índice (`JSON_VALUE` sobre `nvarchar(max)`) | Acotada por `SourceApp`, rango de fechas (30 días por defecto) e índice `IX_EmailMessage_SourceApp_CreatedAt` | Columna calculada indexada si hace falta |
 | 2026-12-14 | Envío "al menos una vez": si el proceso cae después de que el SMTP aceptó y antes de guardar, el correo vuelve a `Queued` como huérfano y se reenvía | El envío SMTP y el guardado en BD no son atómicos | Aceptado; evaluar un identificador de mensaje para que el destinatario deduplique |
-| 2026-12-21 | `FileService:BaseUrl` acepta `http` también en Production | File Service es interno y no tiene TLS (mismo criterio que csd-mail) | La key y los adjuntos viajan sin cifrar en la red interna; exigir `https` cuando File Service tenga certificado |
-| 2026-12-21 | La carpeta de temporales de adjuntos (`%TEMP%\csd-mail-fs`) solo restringe permisos en Windows | El servicio corre solo en Windows | Si se despliega en Linux, crear la carpeta con modo `700` y los archivos con `600` |
+| 2026-12-21 | `FileService:BaseUrl` acepta `http` también en Production | File Service es interno y no tiene TLS (mismo criterio que mail-services) | La key y los adjuntos viajan sin cifrar en la red interna; exigir `https` cuando File Service tenga certificado |
+| 2026-12-21 | La carpeta de temporales de adjuntos (`%TEMP%\mail-services-fs`) solo restringe permisos en Windows | El servicio corre solo en Windows | Si se despliega en Linux, crear la carpeta con modo `700` y los archivos con `600` |
 | 2026-12-21 | `FileServiceBatchCache` vive en `Sending/` aunque usa `Storage/` y `Observability/` | Solo la usa el envío | Moverla a `Storage/` si otro módulo la necesita |
 | 2026-12-14 | La firma se codifica como HTML (`MailConfig` la insertaba sin codificar) | Seguridad | Aceptado |
-| 2026-12-15 | Sin paquete NuGet cliente: el estándar §6 pide uno con timeout, reintentos y circuit breaker | El consumidor solo manda el correo y le basta con que el servicio lo reciba; no reintenta ni espera el SMTP (ADR 0005, decisión 5) | Excepción solo para `csd-mail`; el estándar no cambia. `csd-reports` decide cuando se construya |
+| 2026-12-15 | Sin paquete NuGet cliente: el estándar §6 pide uno con timeout, reintentos y circuit breaker | El consumidor solo manda el correo y le basta con que el servicio lo reciba; no reintenta ni espera el SMTP (ADR 0005, decisión 5) | Excepción solo para `mail-services`; el estándar no cambia. `csd-reports` decide cuando se construya |
 | 2026-12-11 | Datos en el esquema `mail` de la base DataInsight, no en base propia (desviación de ADR 0001) | El equipo no quiere administrar otra base | Mover a base propia si la carga o la disponibilidad de DataInsight afectan al correo (ADR 0005) |
 
 ## 12. Historial de cambios
 
 | Versión | Fecha | Cambio | ¿Rompe? |
 |---|---|---|---|
-| 1.3.0 | 2026-12-22 | Los adjuntos base64 se suben a File Service (`FileService:MaxUploadMB`, `FileService:UploadTimeoutSeconds`); csd-mail deja de guardar archivos: se eliminan `Attachments:Path`, `Retention:OrphanMinAgeHours` y el check `storage`; script `database/mail/007` | No (el JSON de `/v1/emails` no cambia) |
+| 1.3.0 | 2026-12-22 | Los adjuntos base64 se suben a File Service (`FileService:MaxUploadMB`, `FileService:UploadTimeoutSeconds`); mail-services deja de guardar archivos: se eliminan `Attachments:Path`, `Retention:OrphanMinAgeHours` y el check `storage`; script `database/mail/007` | No (el JSON de `/v1/emails` no cambia) |
 | 1.2.0 | 2026-12-21 | Adjuntos por `fileId` de File Service (`/access` al aceptar, descarga y sha256 al enviar); se eliminan `renderId` y `multipart/form-data`; códigos `ATTACHMENT_NOT_FOUND`, `ATTACHMENT_FORBIDDEN`, `ATTACHMENT_EXPIRED`, `EMAIL_ATTACHMENT_EXPIRES_TOO_SOON`, `FILE_SERVICE_UNAVAILABLE`, `ATTACHMENT_CORRUPT`; check `fileservice`; script `database/mail/006` | Sí (`renderId`, `multipart`) |
 | 1.1.0 | 2026-12-15 | Documentación técnica publicada en `/docs/` (`docs-site`, `Docs:Path`) | No |
 | 1.1.0 | 2026-12-15 | Preparado para varias instancias: `Sending:MaxPerMinute` global (contado en SQL), check `storage` en `/health/ready`, candado de retención, `ReverseProxy:KnownProxies`/`KnownNetworks`; índice `IX_EmailAttempt_StartedAt` (script `database/mail/005`) | No |

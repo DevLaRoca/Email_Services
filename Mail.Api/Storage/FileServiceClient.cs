@@ -197,7 +197,7 @@ public sealed partial class FileServiceClient : IFileServiceClient
                 return new FileServiceException(FileServiceError.Forbidden, status, code, "File Service niega el acceso al archivo");
             case HttpStatusCode.Forbidden or HttpStatusCode.Unauthorized:
                 LogMisconfigured(logger, $"HTTP {status} {code}");
-                return new FileServiceException(FileServiceError.Misconfigured, status, code, "File Service rechazó las credenciales de csd-mail");
+                return new FileServiceException(FileServiceError.Misconfigured, status, code, "File Service rechazó las credenciales de mail-services");
             case HttpStatusCode.BadRequest:
                 return new FileServiceException(FileServiceError.InvalidRequest, status, code, "File Service rechazó la solicitud");
             case HttpStatusCode.TooManyRequests:
@@ -227,12 +227,12 @@ public sealed partial class FileServiceClient : IFileServiceClient
         {
             case HttpStatusCode.BadRequest when code is "IDEMPOTENCY_KEY_REQUIRED" or "METADATA_MUST_PRECEDE_FILE" or "RETENTION_INVALID":
                 LogMisconfigured(logger, $"HTTP {status} {code} {detail}".TrimEnd());
-                return new FileServiceException(FileServiceError.Misconfigured, status, code, "File Service rechazó la subida por un error de csd-mail");
+                return new FileServiceException(FileServiceError.Misconfigured, status, code, "File Service rechazó la subida por un error de mail-services");
             case HttpStatusCode.BadRequest:
                 return new FileServiceException(FileServiceError.Rejected, status, code, "File Service rechazó el archivo");
             case HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden:
                 LogMisconfigured(logger, $"HTTP {status} {code} {detail}".TrimEnd());
-                return new FileServiceException(FileServiceError.Misconfigured, status, code, "File Service rechazó las credenciales de csd-mail");
+                return new FileServiceException(FileServiceError.Misconfigured, status, code, "File Service rechazó las credenciales de mail-services");
             case HttpStatusCode.Conflict when code == "IDEMPOTENCY_IN_PROGRESS":
                 return new FileServiceException(FileServiceError.Unavailable, status, code, "File Service tiene la misma subida en curso");
             case HttpStatusCode.Conflict:
@@ -374,7 +374,7 @@ public sealed partial class FileServiceClient : IFileServiceClient
         return false;
     }
 
-    [LoggerMessage(Level = LogLevel.Error, Message = "File Service mal configurado en csd-mail: {Detail}")]
+    [LoggerMessage(Level = LogLevel.Error, Message = "File Service mal configurado en mail-services: {Detail}")]
     private static partial void LogMisconfigured(ILogger logger, string detail);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "El sondeo de File Service falló")]

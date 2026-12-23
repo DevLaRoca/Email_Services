@@ -7,7 +7,7 @@ export default defineConfig({
   build: { format: 'directory' },
   integrations: [
     starlight({
-      title: 'csd-mail',
+      title: 'mail-services',
       defaultLocale: 'root',
       locales: { root: { label: 'Español', lang: 'es' } },
       sidebar: [

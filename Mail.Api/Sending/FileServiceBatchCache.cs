@@ -23,7 +23,7 @@ public sealed partial class FileServiceBatchCache(
     /// instancia que comparta la carpeta temporal.
     public static readonly TimeSpan StaleAge = TimeSpan.FromHours(1);
 
-    public static string DirectoryPath { get; } = Path.Combine(Path.GetTempPath(), "csd-mail-fs");
+    public static string DirectoryPath { get; } = Path.Combine(Path.GetTempPath(), "mail-services-fs");
 
     private readonly Dictionary<Guid, string> files = [];
 

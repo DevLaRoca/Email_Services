@@ -2,8 +2,8 @@
 param(
     [Parameter(Mandatory)][string]$Package,
     [Parameter(Mandatory)][string]$Version,
-    [string]$Root = 'D:\csd-mail',
-    [string]$ServiceName = 'csd-mail',
+    [string]$Root = 'D:\mail-services',
+    [string]$ServiceName = 'mail-services',
     [int]$Port = 5080,
     [int]$Keep = 5
 )

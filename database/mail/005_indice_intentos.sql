@@ -1,6 +1,6 @@
 /*
     mail — 005: índice por StartedAt en EmailAttempt
-    Servicio: csd-mail · ES-18
+    Servicio: mail-services · ES-18
     Base: DataInsight de cada entorno. Ejecutar CONECTADO a esa base, después de 001–004.
     Idempotente. Crea IX_EmailAttempt_StartedAt (conteo de la ventana de 60 s del límite global de envío)
     y marca la migración EmailAttemptStartedAtIndex como ya aplicada.

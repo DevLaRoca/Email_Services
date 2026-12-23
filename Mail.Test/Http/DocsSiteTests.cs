@@ -6,13 +6,13 @@ namespace Mail.Test.Http;
 public sealed class DocsSiteTests : IClassFixture<TestApiFactory>, IDisposable
 {
     private readonly TestApiFactory baseFactory;
-    private readonly string folder = Path.Combine(Path.GetTempPath(), "csd-mail-docs-" + Guid.NewGuid().ToString("N"));
+    private readonly string folder = Path.Combine(Path.GetTempPath(), "mail-services-docs-" + Guid.NewGuid().ToString("N"));
 
     public DocsSiteTests(TestApiFactory factory)
     {
         baseFactory = factory;
         Directory.CreateDirectory(Path.Combine(folder, "servicio-correo"));
-        File.WriteAllText(Path.Combine(folder, "index.html"), "<html><body>portada csd-mail</body></html>");
+        File.WriteAllText(Path.Combine(folder, "index.html"), "<html><body>portada mail-services</body></html>");
         File.WriteAllText(Path.Combine(folder, "servicio-correo", "index.html"), "<html><body>servicio</body></html>");
     }
 
@@ -37,7 +37,7 @@ public sealed class DocsSiteTests : IClassFixture<TestApiFactory>, IDisposable
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Equal("text/html", response.Content.Headers.ContentType?.MediaType);
-        Assert.Contains("portada csd-mail", await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
+        Assert.Contains("portada mail-services", await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
     }
 
     [Fact]

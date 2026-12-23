@@ -1,10 +1,10 @@
-# csd-mail — cómo funciona
+# mail-services — cómo funciona
 
 Esta página explica el servicio por dentro, para alguien de IT o un desarrollador nuevo. El detalle de la API, la configuración y el runbook está en [servicio-correo](servicio-correo.md).
 
 ## 1. Qué es
 
-`csd-mail` es el servicio interno de correo de la empresa. Las aplicaciones le piden un correo por HTTP, el servicio lo guarda en una cola persistente y responde enseguida; después lo envía por SMTP en segundo plano.
+`mail-services` es el servicio interno de correo de la empresa. Las aplicaciones le piden un correo por HTTP, el servicio lo guarda en una cola persistente y responde enseguida; después lo envía por SMTP en segundo plano.
 
 No decide a quién se envía (eso es del consumidor), no genera reportes y no sirve para marketing masivo. Tampoco hay un paquete cliente: cada aplicación llama a la API directo.
 

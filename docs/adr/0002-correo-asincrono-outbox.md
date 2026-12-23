@@ -11,7 +11,7 @@ está lento o caído, el job espera o falla, y el correo se pierde salvo que alg
 Además no hay protección contra duplicados: `SetSendDate` se escribe pero nadie lo consulta antes de
 enviar (`EVALUACION_ARQUITECTURA.md` §1.3).
 
-Si `csd-mail` fuera solo un proxy HTTP síncrono hacia el SMTP, sumaría un punto de falla sin
+Si `mail-services` fuera solo un proxy HTTP síncrono hacia el SMTP, sumaría un punto de falla sin
 resolver ninguno de esos problemas.
 
 ## Decisión

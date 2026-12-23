@@ -1,4 +1,4 @@
-# Despliegue y operación de `csd-mail`
+# Despliegue y operación de `mail-services`
 
 Procedimiento para publicar el servicio. Hoy solo se publica en **pruebas** (`WAP-LR2`); Producción queda para
 después (punto 6). Los valores entre `<…>` se reemplazan por los del entorno.
@@ -52,20 +52,20 @@ se configura nada: solo se **decide** qué identidad usar y se anotan los nombre
 
 | Opción | Qué es | A favor | En contra |
 |---|---|---|---|
-| **A. gMSA** (recomendada) | Una cuenta de dominio de servicio que crea **infraestructura**, por ejemplo `DOMINIO\svc-csd-mail$`. Windows le cambia la contraseña solo | Nadie conoce ni vence su contraseña; es solo de csd-mail | Hay que pedirla y esperar a que la creen y la habiliten en `WAP-LR2` |
-| **B. Cuenta de dominio normal** | Un usuario de dominio con contraseña, por ejemplo `DOMINIO\svc-csd-mail` | Se crea rápido | Si la contraseña vence o la cambian, el pool se detiene y hay que actualizarla en IIS |
-| **C. Identidad del pool** (la que IIS trae por defecto) | IIS crea el usuario `IIS AppPool\mail-services`. Hacia SQL Server en otra máquina sale como **la cuenta del equipo**, `DOMINIO\WAP-LR2$` | No hay que pedir nada | En SQL, el permiso queda para **todo** lo que corra en `WAP-LR2` con identidad de pool, no solo para csd-mail |
+| **A. gMSA** (recomendada) | Una cuenta de dominio de servicio que crea **infraestructura**, por ejemplo `DOMINIO\svc-mail-services$`. Windows le cambia la contraseña solo | Nadie conoce ni vence su contraseña; es solo de mail-services | Hay que pedirla y esperar a que la creen y la habiliten en `WAP-LR2` |
+| **B. Cuenta de dominio normal** | Un usuario de dominio con contraseña, por ejemplo `DOMINIO\svc-mail-services` | Se crea rápido | Si la contraseña vence o la cambian, el pool se detiene y hay que actualizarla en IIS |
+| **C. Identidad del pool** (la que IIS trae por defecto) | IIS crea el usuario `IIS AppPool\mail-services`. Hacia SQL Server en otra máquina sale como **la cuenta del equipo**, `DOMINIO\WAP-LR2$` | No hay que pedir nada | En SQL, el permiso queda para **todo** lo que corra en `WAP-LR2` con identidad de pool, no solo para mail-services |
 
 **Qué hacer:**
-1. Pregunta a infraestructura si te pueden dar una gMSA para csd-mail en `WAP-LR2` (opción A). Si en pruebas no
+1. Pregunta a infraestructura si te pueden dar una gMSA para mail-services en `WAP-LR2` (opción A). Si en pruebas no
    quieres esperar, usa la C, y en Producción pide la A.
 2. Anota los nombres que corresponden a tu opción:
 
 | Dónde se usa | A. gMSA | B. Cuenta normal | C. Identidad del pool |
 |---|---|---|---|
-| 1.4 Identidad del pool | `DOMINIO\svc-csd-mail$` (por PowerShell, ver 1.4) | `DOMINIO\svc-csd-mail` + contraseña | dejar **ApplicationPoolIdentity** (no se cambia) |
-| 1.5 Permisos de carpetas | `DOMINIO\svc-csd-mail$` | `DOMINIO\svc-csd-mail` | `IIS AppPool\mail-services`, escrito así. En **Ubicaciones…** elige el equipo local, no el dominio |
-| 1.6 Login de SQL Server | `DOMINIO\svc-csd-mail$` | `DOMINIO\svc-csd-mail` | `DOMINIO\WAP-LR2$` (cuenta del equipo) |
+| 1.4 Identidad del pool | `DOMINIO\svc-mail-services$` (por PowerShell, ver 1.4) | `DOMINIO\svc-mail-services` + contraseña | dejar **ApplicationPoolIdentity** (no se cambia) |
+| 1.5 Permisos de carpetas | `DOMINIO\svc-mail-services$` | `DOMINIO\svc-mail-services` | `IIS AppPool\mail-services`, escrito así. En **Ubicaciones…** elige el equipo local, no el dominio |
+| 1.6 Login de SQL Server | `DOMINIO\svc-mail-services$` | `DOMINIO\svc-mail-services` | `DOMINIO\WAP-LR2$` (cuenta del equipo) |
 
 > Con la opción C, si SQL Server está en el **mismo** servidor que IIS, el login es `IIS AppPool\mail-services` en lugar de
 > `DOMINIO\WAP-LR2$`.
@@ -96,10 +96,10 @@ Luego, sobre `mail-services` → **Configuración avanzada…**:
 administrador:
 ```powershell
 Import-Module WebAdministration
-Set-ItemProperty IIS:\AppPools\mail-services -Name processModel -Value @{ identityType = 3; userName = 'DOMINIO\svc-csd-mail$'; password = '' }
+Set-ItemProperty IIS:\AppPools\mail-services -Name processModel -Value @{ identityType = 3; userName = 'DOMINIO\svc-mail-services$'; password = '' }
 (Get-ItemProperty IIS:\AppPools\mail-services -Name processModel).userName
 ```
-**Esperado:** la última línea muestra `DOMINIO\svc-csd-mail$`.
+**Esperado:** la última línea muestra `DOMINIO\svc-mail-services$`.
 
 ### 1.5 Permisos de las carpetas
 
@@ -121,14 +121,14 @@ Ninguna carpeta guarda secretos: van en el pool (punto 1.8).
 En SSMS, conectado al SQL Server del entorno, con el **nombre de login** que anotaste en 1.3:
 
 1. **Seguridad → Inicios de sesión** → clic derecho → **Nuevo inicio de sesión…**
-   - **Nombre de inicio de sesión:** el de 1.3 (por ejemplo `DOMINIO\svc-csd-mail$` o `DOMINIO\WAP-LR2$`).
+   - **Nombre de inicio de sesión:** el de 1.3 (por ejemplo `DOMINIO\svc-mail-services$` o `DOMINIO\WAP-LR2$`).
    - **Autenticación de Windows**.
    - Página **Asignación de usuarios**: marcar `DataInsight`. En **Esquema predeterminado** escribir `mail`. No
      marcar ningún rol.
    - **Aceptar**.
 2. Darle permiso **solo** sobre el esquema `mail`. Nueva consulta, conectada a `DataInsight`, con el mismo nombre:
    ```sql
-   GRANT SELECT, INSERT, UPDATE, DELETE ON SCHEMA::[mail] TO [DOMINIO\svc-csd-mail$];
+   GRANT SELECT, INSERT, UPDATE, DELETE ON SCHEMA::[mail] TO [DOMINIO\svc-mail-services$];
    ```
    Es lo mismo que hace `database/mail/003_usuario_servicio.sql`, pero con el nombre ya puesto. La API no ve ni toca
    las tablas `dbo` de `DataInsight`.
@@ -137,14 +137,14 @@ En SSMS, conectado al SQL Server del entorno, con el **nombre de login** que ano
 
 **Verificar:**
 ```sql
-SELECT name, default_schema_name FROM sys.database_principals WHERE name = N'DOMINIO\svc-csd-mail$';
+SELECT name, default_schema_name FROM sys.database_principals WHERE name = N'DOMINIO\svc-mail-services$';
 ```
 **Esperado:** una fila, con `default_schema_name = mail`.
 
 ### 1.7 Red
 
 - **Entrada al puerto 5080:** *Windows Defender Firewall con seguridad avanzada* → **Reglas de entrada → Nueva
-  regla…** → **Puerto** → TCP `5080` → **Permitir la conexión** → perfil **Dominio** → nombre `csd-mail 5080`. Luego,
+  regla…** → **Puerto** → TCP `5080` → **Permitir la conexión** → perfil **Dominio** → nombre `mail-services 5080`. Luego,
   en sus **Propiedades → Ámbito → Direcciones IP remotas**, agregar solo la red interna.
   El servicio va en HTTP sin TLS: nunca se publica a internet. La API key y el contenido de los correos viajan sin
   cifrar dentro de la red interna.
@@ -199,7 +199,7 @@ Remove-Variable secreto, texto
 
    | name | value | Notas |
    |---|---|---|
-   | `ConnectionStrings__Mail` | `Server=<instancia>;Database=DataInsight;Integrated Security=True;TrustServerCertificate=True;Application Name=csd-mail` | sin usuario ni contraseña: entra la identidad del pool (1.3) |
+   | `ConnectionStrings__Mail` | `Server=<instancia>;Database=DataInsight;Integrated Security=True;TrustServerCertificate=True;Application Name=mail-services` | sin usuario ni contraseña: entra la identidad del pool (1.3) |
    | `Smtp__Host` | `<host SMTP>` | |
    | `Smtp__Port` | `587` | |
    | `Smtp__User` | `<usuario SMTP>` | |
@@ -208,7 +208,7 @@ Remove-Variable secreto, texto
    | `Smtp__FromName` | `<nombre del remitente>` | |
    | `FileService__BaseUrl` | `http://<host de File Service>:5090` | `http://localhost:5090` si File Service corre en este servidor |
    | `FileService__ApiKey` | `dpapi:…` | **secreto**: key de `mail-service` con `files:read`, `files:write` y `files:check-access` (FS-42 paso 7) |
-   | `Logging__File__Path` | `D:\mail-services\logs\csd-mail-.log` | la API agrega la fecha al nombre |
+   | `Logging__File__Path` | `D:\mail-services\logs\mail-services-.log` | la API agrega la fecha al nombre |
    | `TestMode__RedirectTo` | `<buzón de pruebas>` | **solo en pruebas**: todos los correos llegan ahí. En Producción, no crear la variable |
    | `Monitoring__AllowedNetworks__0` | `<IP de Prometheus>` | una variable por IP (`__1`, `__2`…). Sin variables, solo el propio servidor ve `/health/ready` y `/metrics` |
    | `Seq__ServerUrl` | `<url de Seq>` | |
@@ -366,10 +366,10 @@ Después:
 
 ## 5. Monitoreo
 
-- Prometheus: usar `deploy/prometheus-scrape.example.yml` (job `csd-mail`, HTTP al puerto `5080`, cada 30 s). Poner la IP de Prometheus en `Monitoring:AllowedNetworks` (si corre en el mismo servidor, el loopback ya está permitido). Con la lista vacía, fuera de Development, `/metrics` y `/health/ready` solo responden desde el propio servidor. El filtro usa la IP de la conexión: la API va expuesta directo (IIS o Kestrel), sin proxy inverso delante (un proxy haría que todo llegue como loopback; se resuelve en ES-17).
-- Grafana: importar `deploy/grafana/csd-mail-dashboard.json` y elegir el datasource de Prometheus.
+- Prometheus: usar `deploy/prometheus-scrape.example.yml` (job `mail-services`, HTTP al puerto `5080`, cada 30 s). Poner la IP de Prometheus en `Monitoring:AllowedNetworks` (si corre en el mismo servidor, el loopback ya está permitido). Con la lista vacía, fuera de Development, `/metrics` y `/health/ready` solo responden desde el propio servidor. El filtro usa la IP de la conexión: la API va expuesta directo (IIS o Kestrel), sin proxy inverso delante (un proxy haría que todo llegue como loopback; se resuelve en ES-17).
+- Grafana: importar `deploy/grafana/mail-services-dashboard.json` y elegir el datasource de Prometheus.
 - **Alertas de Grafana** con punto de contacto Teams (no se usa Uptime Kuma):
-  - Servicio caído o `/metrics` inaccesible: `up{job="csd-mail"} == 0` durante 2 minutos.
+  - Servicio caído o `/metrics` inaccesible: `up{job="mail-services"} == 0` durante 2 minutos.
   - Cola atascada: `mail_queue_oldest_seconds > 900`.
   - SMTP fallando: `sum(increase(mail_failed_total[15m])) / clamp_min(sum(increase(mail_sent_total[15m])) + sum(increase(mail_failed_total[15m])), 1) > 0.1`.
 
@@ -394,7 +394,7 @@ Antes de dar el servicio por instalado: hacer en pruebas una publicación y una 
 
 El código ya soporta 2 o más nodos detrás de un balanceador interno; con un solo nodo todo funciona igual. Para activarlo:
 1. Correr `database/mail/005_indice_intentos.sql` en `DataInsight` (lo corre el desarrollador): crea el índice que usa el límite global de envío.
-2. Sin carpeta compartida: csd-mail ya no guarda archivos (los adjuntos van a File Service).
+2. Sin carpeta compartida: mail-services ya no guarda archivos (los adjuntos van a File Service).
 3. El mismo `Sending:MaxPerMinute` en todos los nodos: el límite es global (se cuenta en SQL), no se suma por nodo.
 4. `ReverseProxy:KnownProxies` (o `KnownNetworks`) con la IP del balanceador, para que la restricción por IP, el rate limit y los logs vean la IP real del cliente. `RateLimit:PerIpPerMinute` sigue siendo por instancia.
 5. El balanceador chequea `/health/live`, no `/health/ready`: un SMTP caído no debe sacar nodos, la API sigue encolando.
@@ -415,7 +415,7 @@ ya no la usa (publica en IIS con `deploy-iis.ps1`). No usarla en un servidor que
    ```powershell
    'releases','config','logs' | ForEach-Object { New-Item -ItemType Directory -Force -Path "D:\mail-services\$_" }
    ```
-2. **Cuenta de servicio**: una gMSA (`DOMINIO\svc-csd-mail$`, sin contraseña) o una cuenta normal.
+2. **Cuenta de servicio**: una gMSA (`DOMINIO\svc-mail-services$`, sin contraseña) o una cuenta normal.
 3. **Permisos** de la cuenta del servicio: escritura en `logs`; lectura en el resto; `config` solo para la cuenta del servicio y los administradores (ahí viven los secretos cifrados).
    ```powershell
    icacls D:\mail-services\logs /grant "<cuenta>:(OI)(CI)M"
@@ -424,7 +424,7 @@ ya no la usa (publica en IIS con `deploy-iis.ps1`). No usarla en un servidor que
    ```
 4. **Base de datos**: crear el login de Windows de la cuenta en el SQL Server del entorno, darle acceso a la base `DataInsight` y pedir al DBA que corra `database/mail/001` a `004` (el esquema `mail`).
 5. **Solo red interna (sin TLS)**: el servicio escucha HTTP en el puerto `5080` (`Kestrel:Endpoints:Http`). Es interno por decisión: nunca se publica a internet ni sale a internet (SMTP, SQL Server y Seq son internos). Sin TLS, la API key y el contenido de los correos viajan sin cifrar dentro de la red interna.
-6. **DNS y firewall**: nombre DNS interno apuntando al servidor; regla de entrada para el puerto `5080` solo desde la red interna; sin regla de NAT ni publicación hacia internet. Salida hacia File Service: si el servidor de csd-mail no está en la subred de ADFS-SERVER, agregar su IP a la regla de firewall del puerto `5090` de ADFS-SERVER.
+6. **DNS y firewall**: nombre DNS interno apuntando al servidor; regla de entrada para el puerto `5080` solo desde la red interna; sin regla de NAT ni publicación hacia internet. Salida hacia File Service: si el servidor de mail-services no está en la subred de ADFS-SERVER, agregar su IP a la regla de firewall del puerto `5090` de ADFS-SERVER.
 7. **Configuración**: copiar `deploy/appsettings.Production.example.json` a `D:\mail-services\config\appsettings.Production.json` y completar los valores. Para `Smtp:Password` (y `Seq:ApiKey` si hace falta), **en ese servidor**:
    ```powershell
    .\protect-secret.ps1
@@ -432,7 +432,7 @@ ya no la usa (publica en IIS con `deploy-iis.ps1`). No usarla en un servidor que
    Haga lo mismo con `FileService:ApiKey` (o defínala como variable de entorno `FileService__ApiKey` del servicio; es la key nueva de FS-42 paso 7, con `files:read`, `files:write`, `files:check-access`) y complete `FileService:BaseUrl`. En Production la API no arranca sin ambos. Pegar la salida (`dpapi:…`) en el JSON. El cifrado es DPAPI `LocalMachine`: solo se descifra en esa misma máquina, por lo que el valor se genera en cada servidor. Cualquier proceso de esa máquina podría descifrarlo: la protección real es el permiso de la carpeta `config` (solo Administradores y la cuenta del servicio; `icacls <ruta>\config /inheritance:r /grant:r Administrators:F "<cuenta del servicio>:R"`). `TestMode:RedirectTo` debe quedar vacío en Producción. Este archivo nunca va a git.
 8. **Instalar el servicio** (después de la primera publicación, para que exista `current\Mail.Api.exe`):
    ```powershell
-   .\install-service.ps1 -Root D:\mail-services -ServiceName mail-services -Account DOMINIO\svc-csd-mail$
+   .\install-service.ps1 -Root D:\mail-services -ServiceName mail-services -Account DOMINIO\svc-mail-services$
    ```
    Con una cuenta normal pide la contraseña en una ventana (no se pasa por parámetro). El servicio queda con inicio automático retrasado y reinicio automático en los tres primeros fallos.
 9. **Agente de Azure DevOps** del servidor (pool `modulos-datainsight`, agente `WAP-LR2`): su cuenta debe poder detener y arrancar el servicio y escribir en `D:\mail-services`. No guardar secretos en variables del pipeline.

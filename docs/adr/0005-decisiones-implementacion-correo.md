@@ -1,4 +1,4 @@
-# 0005 — Decisiones de implementación de `csd-mail`: métricas, plantillas, datos y adjuntos
+# 0005 — Decisiones de implementación de `mail-services`: métricas, plantillas, datos y adjuntos
 
 - **Estado:** Aceptado
 - **Fecha:** 2026-12-11
@@ -48,7 +48,7 @@ bloqueaban el modelo de datos (Fase 1), las plantillas y adjuntos (Fase 5) y la 
    **recibió** (`202`/`200`) o lo **rechazó** (`4xx`). Enviar, reintentar contra el SMTP y
    diagnosticar fallos es responsabilidad exclusiva del servicio (historial, logs, métricas, salud).
    El consumidor no reintenta, no espera el envío y no tiene plan B local. La guía está en
-   `servicio-correo.md` §3.1. Es una excepción al estándar §6 solo para `csd-mail`; `csd-reports` se
+   `servicio-correo.md` §3.1. Es una excepción al estándar §6 solo para `mail-services`; `csd-reports` se
    decide cuando se construya.
 
 ## Alternativas consideradas
