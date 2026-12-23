@@ -26,7 +26,7 @@ public sealed partial class EmailDispatcher(
 {
     private const string ClaimSql = """
         DECLARE @lock int;
-        EXEC @lock = sp_getapplock @Resource = N'csd-mail:claim', @LockMode = N'Exclusive', @LockOwner = N'Transaction', @LockTimeout = 10000;
+        EXEC @lock = sp_getapplock @Resource = N'mail-services:claim', @LockMode = N'Exclusive', @LockOwner = N'Transaction', @LockTimeout = 10000;
         IF @lock < 0 THROW 51000, N'No se obtuvo el candado de reclamo', 1;
 
         DECLARE @take int = @batch;

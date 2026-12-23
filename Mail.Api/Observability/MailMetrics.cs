@@ -5,7 +5,7 @@ namespace Mail.Api.Observability;
 
 public sealed class MailMetrics : IDisposable
 {
-    public const string MeterName = "csd-mail";
+    public const string MeterName = "mail-services";
 
     private static readonly QueueSnapshot Empty = new(Enum.GetValues<EmailPriority>().ToDictionary(p => p, _ => 0), 0);
 

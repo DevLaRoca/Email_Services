@@ -24,7 +24,7 @@
 - 0001 Correo y reportes como servicios HTTP · 0002 Correo asíncrono con outbox ·
   0003 Crystal aislado en net48 · 0004 Scheduler Hangfire — todas en `docs/adr/`, estado Propuesto.
 - 0005 Decisiones de implementación del correo · 0006 Adjuntos por referencia a File Service (base64 reemplazado por 0007) ·
-  0007 Adjuntos base64 se suben a File Service y csd-mail no guarda archivos — en `docs/adr/`.
+  0007 Adjuntos base64 se suben a File Service y mail-services no guarda archivos — en `docs/adr/`.
 
 ## Dónde va cada cosa
 En `Mail.Api/`:
@@ -36,12 +36,12 @@ En `Mail.Api/`:
 - `Controllers/` endpoints `/v1` (solo traducen HTTP a servicio; `EmailsController` → `/v1/emails`).
 - `Emails/` casos de uso de correo (`IEmailService`/`EmailService`), `RecipientMerger`, `TemplateRenderer`, `EmailCodes` y contratos de `/v1/emails` en `Emails/Contracts/`. No usa tipos MVC. De `Observability/` solo usa `MailMetrics`.
 - Errores esperados (validación, 403, 409): el servicio lanza `Http/MailApiException` (status + `code`) y `Http/MailApiExceptionHandler` la convierte en problem+json. Es la convención del proyecto en lugar de un tipo resultado; no se registra como error.
-- `Storage/` cliente de File Service (`IFileServiceClient`, `FileServiceClient`, `FileServiceOptions`): acceso, descarga y subida. csd-mail no guarda archivos propios.
+- `Storage/` cliente de File Service (`IFileServiceClient`, `FileServiceClient`, `FileServiceOptions`): acceso, descarga y subida. mail-services no guarda archivos propios.
 - `Configuration/` secretos cifrados con DPAPI (`DpapiSecrets`: valores `dpapi:` se descifran al arrancar). Solo usa `Microsoft.Extensions.Configuration`.
 - `Observability/` métricas (`MailMetrics`), checks de `/health/ready` y refresco de la foto de la cola. Usa `Data/`, `Domain/`, `Storage/` (solo `IFileServiceClient.ProbeAsync`, para el check `fileservice`) y `Sending/` (solo `ISmtpProbe`, `SmtpOptions`, `SmtpErrorClassifier` y `SendCodes`); no usa `Emails/`, `Controllers/` ni `Http/`. `/health/ready` es anónimo: los errores salen con texto fijo y el detalle va al log.
 - Dependencia permitida hacia `Observability/`: `Emails/` y `Sending/` solo usan `MailMetrics` para registrar contadores; nada más de esa carpeta. El ciclo `Sending/` ↔ `Observability/` (métricas en un sentido, `ISmtpProbe` en el otro) es aceptado: son carpetas del mismo proyecto.
 - `Retention/` job diario de limpieza (`RetentionJob`, `RetentionWorker`): cuerpos y adjuntos a 30 días, y registros a 1 año; los adjuntos solo se marcan con `PurgedAt` (el archivo lo retiene File Service). Usa `Data/` y `Domain/`; `RetentionLock` es el candado SQL (`sp_getapplock`) que deja correr la retención en una sola instancia a la vez.
-- `Sending/` worker y envío SMTP (`EmailWorker`, `EmailDispatcher`, `MailKitSmtpSender`, reintentos, modo prueba). Usa `Data/`, `Domain/`, `Storage/` y `MailMetrics` de `Observability/`; no usa `Emails/`, `Controllers/` ni `Http/`. El worker solo arranca con `Smtp:Host` configurado. `FileServiceBatchCache` descarga los adjuntos de File Service de un lote a `%TEMP%\csd-mail-fs` (acceso solo para la cuenta del servicio; si la carpeta es de otro usuario usa una de nombre único; huérfanos de más de 1 h se borran al arrancar el worker).
+- `Sending/` worker y envío SMTP (`EmailWorker`, `EmailDispatcher`, `MailKitSmtpSender`, reintentos, modo prueba). Usa `Data/`, `Domain/`, `Storage/` y `MailMetrics` de `Observability/`; no usa `Emails/`, `Controllers/` ni `Http/`. El worker solo arranca con `Smtp:Host` configurado. `FileServiceBatchCache` descarga los adjuntos de File Service de un lote a `%TEMP%\mail-services-fs` (acceso solo para la cuenta del servicio; si la carpeta es de otro usuario usa una de nombre único; huérfanos de más de 1 h se borran al arrancar el worker).
 
 Tests con BD: LocalDB vía `LocalDbFixture` (colección `db`, base `MailTest_{guid}`; sin LocalDB se omiten con `Assert.SkipUnless`) y `DbApiFactory` (con `RunWorker = true` arranca el `EmailWorker` real para probar el flujo completo). SMTP falso en proceso: `MiniSmtpServer` (captura los mensajes recibidos).
 

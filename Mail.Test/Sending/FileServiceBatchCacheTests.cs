@@ -58,7 +58,7 @@ public sealed class FileServiceBatchCacheTests : IDisposable
         await Assert.ThrowsAsync<AttachmentCorruptException>(
             () => cache.GetAsync(id, new string('0', 64), null, null, TestContext.Current.CancellationToken));
 
-        var directory = Path.Combine(Path.GetTempPath(), "csd-mail-fs");
+        var directory = Path.Combine(Path.GetTempPath(), "mail-services-fs");
         var leftovers = Directory.Exists(directory)
             ? Directory.GetFiles(directory).Where(f => new FileInfo(f).Length == content.Length && File.GetLastWriteTimeUtc(f) >= started)
             : [];
@@ -162,7 +162,7 @@ public sealed class FileServiceBatchCacheTests : IDisposable
         Assert.SkipUnless(OperatingSystem.IsWindows(), "Usa una junction de Windows");
         var root = Directory.CreateTempSubdirectory("mail-cache-").FullName;
         var target = Directory.CreateDirectory(Path.Combine(root, "ajena")).FullName;
-        var link = Path.Combine(root, "csd-mail-fs");
+        var link = Path.Combine(root, "mail-services-fs");
         var foreign = Path.Combine(target, "x.tmp");
         File.WriteAllBytes(foreign, [1]);
         File.SetLastWriteTimeUtc(foreign, DateTime.UtcNow.AddDays(-1));

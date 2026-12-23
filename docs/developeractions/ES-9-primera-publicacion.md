@@ -1,4 +1,4 @@
-# Acciones del desarrollador — primera publicación de `csd-mail` en pruebas (ES-9)
+# Acciones del desarrollador — primera publicación de `mail-services` en pruebas (ES-9)
 
 Lista de lo que hay que hacer **a mano** antes y durante la primera publicación en el servidor de pruebas (`WAP-LR2`).
 La API se aloja en **IIS** (sitio y pool `mail-services`, puerto `5080`) y se configura con el **Administrador de IIS** y
@@ -18,7 +18,7 @@ Orden recomendado: 1 → 2 → 3 → 4 → 5 → 6. Marcar cada casilla al termi
 
 ## 2. Azure DevOps
 
-Cada merge a `develop` corre el pipeline: *Build* compila y prueba en `CTOSCANO-LAP`, y *Pruebas* publica en IIS desde
+Se trabaja en `develop`, se abre PR hacia `qa` (solo *Build*) y cada merge en `qa` corre el pipeline completo: *Build* compila y prueba en `CTOSCANO-LAP`, y *Pruebas* publica en IIS desde
 el agente `WAP-LR2` con `deploy-iis.ps1`. Lo de IIS (pool, sitio, variables) se prepara a mano una vez (punto 3).
 
 - [x] **Crear el pipeline**: Pipelines → New pipeline → GitHub → `DevLaRoca/Email_Services` → *Existing Azure Pipelines YAML file* → rama `develop`, ruta `/azure-pipelines.yml`. Guardar sin ejecutar. Nombre sugerido: `mail-services`.
@@ -66,7 +66,7 @@ Todo como administrador. Detalle de cada paso en [despliegue §1](../despliegue.
     - [ ] `Smtp__Password` → `dpapi:…`.
     - [ ] `FileService__BaseUrl` → `http://ADFS-SERVER:5090`, o `http://localhost:5090` si File Service corre en el mismo servidor.
     - [ ] `FileService__ApiKey` → `dpapi:…`.
-    - [ ] `Logging__File__Path` → `D:\mail-services\logs\csd-mail-.log`.
+    - [ ] `Logging__File__Path` → `D:\mail-services\logs\mail-services-.log`.
     - [ ] `TestMode__RedirectTo` → **tu correo** mientras se prueba, para que ningún correo llegue a destinatarios reales.
     - [ ] `Monitoring__AllowedNetworks__0` → IP del Prometheus de pruebas. No crearla si Prometheus corre en este mismo servidor.
     - [ ] `Seq__ServerUrl` (y `Seq__ApiKey` → `dpapi:…` si Seq la pide).
@@ -81,31 +81,31 @@ Todo como administrador. Detalle de cada paso en [despliegue §1](../despliegue.
 
 ## 5. Primera publicación
 
-Detalle en [despliegue §1.9](../despliegue.md#19-sitio-web) y [§2.1](../despliegue.md#21-automático-merge-a-develop).
+Detalle en [despliegue §1.9](../despliegue.md#19-sitio-web) y [§2.1](../despliegue.md#21-automático-pr-y-merge-en-qa).
 
 1. [x] Crear el **sitio** una vez (despliegue §1.9):
    - [x] Carpeta vacía `D:\mail-services\releases\inicial`.
    - [x] Administrador de IIS → **Sitios → Agregar sitio web…** → nombre `mail-services`, pool `mail-services`, ruta física `D:\mail-services\releases\inicial`, enlace `http`, puerto `5080`, sin nombre de host.
    - [x] En el sitio → **Configuración avanzada** → **Precarga habilitada** = `True`.
-2. [ ] Merge (o push) a `develop` → el pipeline arranca solo. También sirve **Run pipeline** → rama `develop`, con las dos etapas.
-3. [ ] *Build* en verde.
-4. [ ] *Pruebas*: aprobar si el entorno lo pide. El paso *Desplegar en IIS* termina con `Version <versión> en linea`.
-5. [ ] En el Administrador de IIS, la ruta física del sitio ahora es `D:\mail-services\releases\<versión>`.
+2. [x] PR de `develop` hacia `qa` y merge → el pipeline arranca solo. También sirve **Run pipeline** → rama `qa`, con las dos etapas.
+3. [x] *Build* en verde.
+4. [x] *Pruebas*: aprobar si el entorno lo pide. El paso *Desplegar en IIS* termina con `Version <versión> en linea`.
+5. [x] En el Administrador de IIS, la ruta física del sitio ahora es `D:\mail-services\releases\<versión>`.
 
 ## 6. Verificación y monitoreo
 
-- [ ] En el servidor: `curl.exe -s http://localhost:5080/health/ready | jq` → `"status": "Healthy"`, versión `1.3.0+<commit>`, y `database`, `smtp`, `queue` y `fileservice` en `Healthy`. Si no arranca, ver "Si no arranca" en [despliegue §4](../despliegue.md#4-verificar-después-de-publicar).
-- [ ] `Invoke-WebRequest http://<servidor>:5080/health/live` desde otro equipo de la red → `200`.
-- [ ] `/metrics` y `/health/ready` desde una IP **no** permitida → `404`.
-- [ ] `POST /v1/emails` con la API key de prueba, con y sin adjunto base64 → `202`, y el correo llega a `TestMode:RedirectTo`.
+- [x] En el servidor: `curl.exe -s http://localhost:5080/health/ready | jq` (si da `400 Invalid Hostname`, ver despliegue §4) → `"status": "Healthy"`, versión `1.3.0+<commit>`, y `database`, `smtp`, `queue` y `fileservice` en `Healthy`. Si no arranca, ver "Si no arranca" en [despliegue §4](../despliegue.md#4-verificar-después-de-publicar).
+- [x] `Invoke-WebRequest http://<servidor>:5080/health/live` desde otro equipo de la red → `200`.
+- [x] `/metrics` y `/health/ready` desde una IP **no** permitida → `404`.
+- [ ] `POST /v1/emails` con la API key de prueba, con y sin adjunto base64 → `202`, y el correo llega a `TestMode:RedirectTo`. Comandos exactos en [despliegue §4, *Correo de prueba*](../despliegue.md#4-verificar-después-de-publicar).
 - [ ] El envío sigue sin peticiones: espera 25 minutos sin usar la API, manda un correo y confirma que sale en menos de un minuto. Así se comprueba que el pool no se apaga (`AlwaysRunning` y tiempo de inactividad `0`).
 - [ ] Seq y `D:\mail-services\logs` sin errores desde el arranque.
 - [ ] **Vuelta atrás probada** ([despliegue §3](../despliegue.md#3-volver-atrás)):
-  - [ ] Publicar una segunda versión (otro merge a `develop`, o **Run pipeline**).
+  - [ ] Publicar una segunda versión (otro merge en `qa`, o **Run pipeline** en `qa`).
   - [ ] Volver a poner la ruta física de la primera (la dice `D:\mail-services\releases\previous.txt`) y reciclar el pool.
   - [ ] `/health/ready` muestra la versión anterior.
 - [ ] **Prometheus de pruebas**: agregar el job de `deploy/prometheus-scrape.example.yml` (`http://<servidor>:5080/metrics`, 30 s) y confirmar que el target está `UP`.
-- [ ] **Grafana de pruebas**: importar `deploy/grafana/csd-mail-dashboard.json` con el datasource de Prometheus. Los paneles muestran datos.
+- [ ] **Grafana de pruebas**: importar `deploy/grafana/mail-services-dashboard.json` con el datasource de Prometheus. Los paneles muestran datos.
 - [ ] **Alertas de Grafana** con punto de contacto **Teams** (reglas en [despliegue §5](../despliegue.md#5-monitoreo)): servicio caído, cola atascada, SMTP fallando. Disparar una de prueba y confirmar que llega al canal.
 - [ ] Anotar la fecha de la primera publicación en la tabla de [despliegue §7](../despliegue.md#7-primera-publicación) y en el historial de `docs/servicio-correo.md` §12.
 

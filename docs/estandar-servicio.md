@@ -160,7 +160,7 @@ Cada servicio define sus SLO en su documento. Alertas mínimas:
 | Sin tráfico | 0 pedidos en horario hábil durante 2 h (puede indicar que los consumidores fallan antes de llamar) | Media |
 
 Las alertas llegan por un canal que **no dependa del servicio alertado** (no avisar por correo
-que `csd-mail` está caído: usar Teams/webhook o un SMTP alternativo directo).
+que `mail-services` está caído: usar Teams/webhook o un SMTP alternativo directo).
 
 ## 9. Runbook
 

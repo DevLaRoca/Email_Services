@@ -1,8 +1,8 @@
 #Requires -RunAsAdministrator
 param(
-    [string]$Root = 'D:\csd-mail',
-    [string]$ServiceName = 'csd-mail',
-    [string]$Account = 'DOMINIO\svc-csd-mail'
+    [string]$Root = 'D:\mail-services',
+    [string]$ServiceName = 'mail-services',
+    [string]$Account = 'DOMINIO\svc-mail-services'
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -21,7 +21,7 @@ if (-not $exists) {
         sc.exe config $ServiceName start= delayed-auto
     }
     if ($LASTEXITCODE -ne 0) { throw "sc.exe create fallo con codigo $LASTEXITCODE" }
-    sc.exe description $ServiceName "csd-mail: servicio de correo"
+    sc.exe description $ServiceName "mail-services: servicio de correo"
 }
 else {
     Write-Host "El servicio $ServiceName ya existe: solo se actualiza la recuperacion"

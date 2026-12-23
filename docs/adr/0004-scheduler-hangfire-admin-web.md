@@ -35,7 +35,7 @@ argumento principal.
 | `Personalizado` | clase C# que implementa `IScheduledJob`, registrada por DI | Freshwork, WhatsApp y casos especiales |
 
 Cada ejecución resuelve los valores de fecha (`Today`, `Sequence`, …), llama a `csd-reports`,
-envía con `csd-mail` usando `Idempotency-Key` `{taskCode}:{periodo}:{destinatario}` y registra el
+envía con `mail-services` usando `Idempotency-Key` `{taskCode}:{periodo}:{destinatario}` y registra el
 resultado real (ok / sin datos / fallido, cantidades) en su historial.
 
 ## Alternativas consideradas

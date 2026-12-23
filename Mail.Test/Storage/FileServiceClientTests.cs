@@ -221,21 +221,41 @@ public sealed class FileServiceClientTests
 
         Assert.Equal(FileServiceError.Misconfigured, access.Error);
         Assert.Equal(FileServiceError.Misconfigured, open.Error);
-        Assert.False(await client.ProbeAsync(TestContext.Current.CancellationToken));
+        Assert.Equal(FileServiceProbe.Unavailable, await client.ProbeAsync(TestContext.Current.CancellationToken));
         Assert.Empty(handler.Requests);
     }
 
-    [Theory]
-    [InlineData(200, true)]
-    [InlineData(503, false)]
-    public async Task Probe_EsAnonimo_YSigueElStatus(int status, bool expected)
+    [Fact]
+    public async Task Probe_HealthAnonimo503_UnavailableSinProbarLaKey()
     {
-        var handler = new StubHandler((_, _) => Task.FromResult(new HttpResponseMessage((HttpStatusCode)status)));
+        var handler = new StubHandler((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)));
+
+        Assert.Equal(FileServiceProbe.Unavailable, await NewClient(handler).ProbeAsync(TestContext.Current.CancellationToken));
+
+        var request = Assert.Single(handler.Requests);
+        Assert.Equal("http://fs.test:5090/health/ready", request.RequestUri!.ToString());
+        Assert.False(request.Headers.Contains("X-Api-Key"));
+    }
+
+    [Theory]
+    [InlineData(404, "FILE_NOT_FOUND", FileServiceProbe.Healthy)]
+    [InlineData(400, "VALIDATION_FAILED", FileServiceProbe.Healthy)]
+    [InlineData(403, "FILE_FORBIDDEN", FileServiceProbe.Healthy)]
+    [InlineData(401, "AUTH_INVALID", FileServiceProbe.KeyRejected)]
+    [InlineData(403, "AUTH_SCOPE_MISSING", FileServiceProbe.ScopeMissing)]
+    [InlineData(500, "X", FileServiceProbe.Unavailable)]
+    [InlineData(429, "X", FileServiceProbe.Unavailable)]
+    public async Task Probe_CompruebaLaKeyConUnArchivoInexistente(int status, string code, FileServiceProbe expected)
+    {
+        var handler = new StubHandler((request, _) => Task.FromResult(request.RequestUri!.AbsolutePath == "/health/ready"
+            ? new HttpResponseMessage(HttpStatusCode.OK)
+            : Json((HttpStatusCode)status, $$"""{ "code": "{{code}}" }""")));
 
         Assert.Equal(expected, await NewClient(handler).ProbeAsync(TestContext.Current.CancellationToken));
 
-        Assert.Equal("http://fs.test:5090/health/ready", handler.Requests[0].RequestUri!.ToString());
-        Assert.False(handler.Requests[0].Headers.Contains("X-Api-Key"));
+        Assert.Equal(2, handler.Requests.Count);
+        Assert.Equal("http://fs.test:5090/v1/files/00000000-0000-0000-0000-000000000000/access?app=mail-service", handler.Requests[1].RequestUri!.ToString());
+        Assert.Equal(TestApiKey, handler.Requests[1].Headers.GetValues("X-Api-Key").Single());
     }
 
     [Fact]
@@ -243,7 +263,7 @@ public sealed class FileServiceClientTests
     {
         var handler = new StubHandler((_, _) => throw new HttpRequestException("caído"));
 
-        Assert.False(await NewClient(handler).ProbeAsync(TestContext.Current.CancellationToken));
+        Assert.Equal(FileServiceProbe.Unavailable, await NewClient(handler).ProbeAsync(TestContext.Current.CancellationToken));
     }
 
     private sealed record CapturedPart(string Name, string? FileName, string? ContentType, string Text);

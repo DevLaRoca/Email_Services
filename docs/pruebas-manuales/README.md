@@ -10,7 +10,7 @@ Checklists para probar a mano cada issue contra la base `Test_DataInsight`. Comp
 | ES-5 | [ES-5.md](ES-5.md) | Diseño corporativo, firma, layout ninguno, adjuntos de reportes (`renderId`), imagen inline |
 | ES-6 | [ES-6.md](ES-6.md) | `/health/ready` (base, SMTP, cola), `/metrics`, reintento con `EMAIL_PURGED` |
 | ES-19 | [ES-19.md](ES-19.md) | Adjuntos por `fileId` de File Service (reemplaza `renderId` y `multipart` de ES-3 y ES-5) |
-| ES-20 | [ES-20.md](ES-20.md) | Adjuntos base64 se suben a File Service; csd-mail sin carpeta de adjuntos (reemplaza C7 de ES-19) |
+| ES-20 | [ES-20.md](ES-20.md) | Adjuntos base64 se suben a File Service; mail-services sin carpeta de adjuntos (reemplaza C7 de ES-19) |
 
 ## Preparación común (una vez por terminal)
 

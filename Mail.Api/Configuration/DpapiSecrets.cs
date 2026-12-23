@@ -8,6 +8,7 @@ public static class DpapiSecrets
 {
     public const string Prefix = "dpapi:";
     // Debe coincidir con deploy/protect-secret.ps1 (misma entropía y scope LocalMachine) o los secretos no se descifran.
+    // Queda "csd-mail" (nombre anterior del servicio) a propósito: cambiarla invalida todos los dpapi: ya generados.
     internal static readonly byte[] Entropy = "csd-mail"u8.ToArray();
 
     public static IConfigurationManager AddDpapiSecrets(this IConfigurationManager configuration)

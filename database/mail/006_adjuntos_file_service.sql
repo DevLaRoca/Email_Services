@@ -1,6 +1,6 @@
 /*
     mail — 006: adjuntos por referencia a File Service
-    Servicio: csd-mail · ES-19
+    Servicio: mail-services · ES-19
     Base: DataInsight de cada entorno. Ejecutar CONECTADO a esa base, después de 001–005.
     Idempotente. Borra las filas de adjuntos 'report' (de prueba del stub), amplía StorageKind a varchar(20),
     agrega Sha256 y ExpiresAt, recrea el check con ('disk', 'fileservice') y marca la migración

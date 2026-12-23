@@ -1,6 +1,6 @@
 # docs-site
 
-Sitio de documentación técnica de csd-mail (Astro + Starlight). Lo sirve el propio servicio en `/docs/`.
+Sitio de documentación técnica de mail-services (Astro + Starlight). Lo sirve el propio servicio en `/docs/`.
 
 - `npm ci` instala las dependencias.
 - `npm run dev` levanta el sitio en `http://localhost:4321/docs/`.

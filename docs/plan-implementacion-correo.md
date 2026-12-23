@@ -1,9 +1,9 @@
-# Plan de implementación — `csd-mail`
+# Plan de implementación — `mail-services`
 
 Referencias: [servicio-correo.md](servicio-correo.md), [estándar de servicio](estandar-servicio.md),
 [ADR 0001](adr/0001-servicios-compartidos.md), [ADR 0002](adr/0002-correo-asincrono-outbox.md),
 [análisis de consumidores](analisis-consumidores-correo.md) (2026-12-11: cómo se envía hoy y qué
-debe cubrir `csd-mail` para que la transición sea fácil; las referencias "A#n" apuntan a su §6).
+debe cubrir `mail-services` para que la transición sea fácil; las referencias "A#n" apuntan a su §6).
 
 Leyenda: ✅ hecho · ⬜ pendiente
 
@@ -154,7 +154,7 @@ está en `servicio-correo.md` §3.1.
    `appsettings.{Entorno}.json` / variables de entorno fuera de git; contraseña SMTP con DPAPI.
 2. Servicio de Windows (`sc create` + recuperación en los tres fallos); HTTPS interno.
 3. Procedimiento de publicación y vuelta atrás (carpeta de la versión anterior), probado una vez.
-4. Uptime Kuma sobre `/health/ready`; alertas por Teams (no por `csd-mail`).
+4. Uptime Kuma sobre `/health/ready`; alertas por Teams (no por `mail-services`).
 5. Actualizar servicio-correo.md: catálogo, consumidores, historial `1.0.0`, deuda conocida.
 
 ## Fase 10 — API de administración para DataInsight ⬜

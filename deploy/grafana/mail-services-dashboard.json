@@ -9,8 +9,8 @@
       "pluginName": "Prometheus"
     }
   ],
-  "title": "csd-mail",
-  "uid": "csd-mail",
+  "title": "mail-services",
+  "uid": "mail-services",
   "schemaVersion": 39,
   "version": 1,
   "editable": true,
@@ -20,7 +20,7 @@
   },
   "refresh": "1m",
   "tags": [
-    "csd-mail"
+    "mail-services"
   ],
   "panels": [
     {

@@ -4,7 +4,7 @@ using Microsoft.Extensions.Options;
 
 namespace Mail.Api.Observability;
 
-/// A lo sumo Degraded: sin File Service la API sigue aceptando correos sin adjuntos por fileId. El resultado se
+/// A lo sumo Degraded: sin File Service (o con su key rechazada) la API sigue aceptando correos sin adjuntos. El resultado se
 /// guarda Health:FileServiceCacheSeconds para que un File Service caído no demore cada consulta.
 public sealed partial class FileServiceHealthCheck(
     IFileServiceClient client,
@@ -44,19 +44,28 @@ public sealed partial class FileServiceHealthCheck(
 
     private async Task<HealthCheckResult> RunProbeAsync(CancellationToken cancellationToken)
     {
+        FileServiceProbe probe;
         try
         {
-            if (await client.ProbeAsync(cancellationToken).ConfigureAwait(false))
-            {
-                return HealthCheckResult.Healthy();
-            }
+            probe = await client.ProbeAsync(cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             LogFailed(logger, ex);
+            probe = FileServiceProbe.Unavailable;
         }
 
-        return HealthCheckResult.Degraded(data: new Dictionary<string, object> { ["error"] = "File Service no disponible" });
+        var error = probe switch
+        {
+            FileServiceProbe.Healthy => null,
+            FileServiceProbe.KeyRejected => "FILESERVICE_AUTH: File Service rechazó la key (401). Revisar FileService:ApiKey",
+            FileServiceProbe.ScopeMissing => "FILESERVICE_SCOPE: la key no tiene files:check-access (403)",
+            _ => "File Service no disponible",
+        };
+
+        return error is null
+            ? HealthCheckResult.Healthy()
+            : HealthCheckResult.Degraded(data: new Dictionary<string, object> { ["error"] = error });
     }
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Health check de File Service falló")]

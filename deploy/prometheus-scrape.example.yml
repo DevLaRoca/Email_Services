@@ -1,5 +1,5 @@
 scrape_configs:
-  - job_name: csd-mail
+  - job_name: mail-services
     scheme: http
     metrics_path: /metrics
     scrape_interval: 30s

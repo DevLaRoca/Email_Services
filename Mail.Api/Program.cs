@@ -18,7 +18,7 @@ var builder = WebApplication.CreateBuilder(args);
 builder.Configuration.AddDpapiSecrets();
 
 builder.AddMailSerilog();
-builder.Services.AddWindowsService(o => o.ServiceName = "csd-mail");
+builder.Services.AddWindowsService(o => o.ServiceName = "mail-services");
 builder.Services.AddControllers();
 builder.Services.AddMailProblemDetails();
 builder.Services.AddExceptionHandler<MailApiExceptionHandler>();
@@ -78,7 +78,7 @@ if (app.Environment.IsDevelopment())
     var scalarKey = app.Configuration["Scalar:ApiKey"];
     app.MapScalarApiReference(o =>
     {
-        o.WithTitle("csd-mail v1");
+        o.WithTitle("mail-services v1");
         if (!string.IsNullOrWhiteSpace(scalarKey))
         {
             o.AddPreferredSecuritySchemes(ApiKeyDefaults.Scheme)

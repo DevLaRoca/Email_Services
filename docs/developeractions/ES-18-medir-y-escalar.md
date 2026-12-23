@@ -1,4 +1,4 @@
-# Acciones del desarrollador — medir la carga y decidir cuándo escalar `csd-mail` (ES-18)
+# Acciones del desarrollador — medir la carga y decidir cuándo escalar `mail-services` (ES-18)
 
 Guía para saber **cuánta carga aguanta un solo nodo** y **cuándo y qué escalar**. Se hace después de la primera publicación en pruebas ([ES-9](ES-9-primera-publicacion.md)) y antes de conectar las aplicaciones para clientes. El trabajo de código para varias instancias es ES-18 (Jira); esta guía da los datos para definir su spec.
 
@@ -16,7 +16,7 @@ Los valores entre `<…>` son del entorno y no van al repositorio.
 
 ## 2. Qué mirar (Grafana / Prometheus)
 
-Consultas para el Grafana de pruebas (algunas ya están en el dashboard `csd-mail`):
+Consultas para el Grafana de pruebas (algunas ya están en el dashboard `mail-services`):
 
 | Qué | Consulta PromQL | Sano | Señal de problema |
 |---|---|---|---|
