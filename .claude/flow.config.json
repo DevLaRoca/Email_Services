@@ -1,0 +1,80 @@
+{
+  "$schema": "https://raw.githubusercontent.com/jezeh777/scrum-flow/main/schema/flow.config.schema.json",
+  "version": 1,
+  "project": {
+    "name": "Email_Services",
+    "issueKey": "ES",
+    "language": "es-GT"
+  },
+  "tracker": {
+    "type": "jira",
+    "site": "laroca.atlassian.net",
+    "projectKey": "ES",
+    "issueTypes": [
+      "Error",
+      "Historia",
+      "Tarea"
+    ],
+    "securityEpic": null,
+    "sprintSource": "jira"
+  },
+  "docsRoot": "docs",
+  "paths": {
+    "sprintsDir": "{docsRoot}/Sprints",
+    "specsDir": "{docsRoot}/specs",
+    "contextDir": "{docsRoot}/context"
+  },
+  "components": [
+    {
+      "name": "backend",
+      "profile": "dotnet",
+      "root": "",
+      "paths": [
+        "Mail.Api/",
+        "Mail.Test/",
+        "Directory.Build.props",
+        "Directory.Packages.props",
+        "Mail.Services.slnx",
+        "global.json",
+        "nuget.config"
+      ],
+      "exclude": [],
+      "build": "Mail.Services.slnx",
+      "tfm": [
+        "net10.0"
+      ],
+      "tests": [
+        {
+          "project": "Mail.Test/Mail.Test.csproj",
+          "framework": "xunit",
+          "needsDb": false
+        }
+      ],
+      "dataAccess": [],
+      "migrations": []
+    }
+  ],
+  "context": {
+    "mode": "map",
+    "map": [
+      {
+        "match": "(^Mail\\.[^/]+/|^Directory\\.(Build|Packages)\\.props$|^global\\.json$|^Mail\\.Services\\.slnx$)",
+        "context": "architecture-context"
+      }
+    ],
+    "onNewFiles": [
+      {
+        "match": "^Mail\\.",
+        "context": "architecture-context"
+      }
+    ],
+    "alwaysRead": [],
+    "sessionEnd": [
+      "architecture-context"
+    ]
+  },
+  "git": {
+    "precommitHook": true
+  },
+  "ci": []
+}

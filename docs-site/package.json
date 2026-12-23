@@ -1,0 +1,18 @@
+{
+  "name": "csd-mail-docs",
+  "private": true,
+  "type": "module",
+  "version": "0.0.0",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "sync": "node scripts/sync-docs.mjs",
+    "build": "npm run sync && astro build",
+    "dev": "npm run sync && astro dev"
+  },
+  "dependencies": {
+    "@astrojs/starlight": "^0.43.3",
+    "astro": "^7.5.2"
+  }
+}
