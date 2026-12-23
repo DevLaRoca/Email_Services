@@ -51,7 +51,7 @@ stages:
             displayName: Verificar LocalDB
           - powershell: dotnet test --project Mail.Test/Mail.Test.csproj -c Release --no-build
             displayName: Pruebas
-          - powershell: dotnet publish Mail.Api/Mail.Api.csproj -c Release -r win-x64 --self-contained true -o $(Agent.TempDirectory)/csd-mail-app
+          - powershell: dotnet publish Mail.Api/Mail.Api.csproj -c Release -r win-x64 --self-contained true -o $(Agent.TempDirectory)/mail-services-app
             displayName: Publicar
           - powershell: |
               npm ci
@@ -60,7 +60,7 @@ stages:
               if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
               npm run build
               if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-              Copy-Item -Recurse dist "$(Agent.TempDirectory)/csd-mail-app/docs-site"
+              Copy-Item -Recurse dist "$(Agent.TempDirectory)/mail-services-app/docs-site"
               if (-not $?) { exit 1 }
             displayName: Documentación
             workingDirectory: docs-site
@@ -73,17 +73,17 @@ stages:
           - task: ArchiveFiles@2
             displayName: Comprimir
             inputs:
-              rootFolderOrFile: $(Agent.TempDirectory)/csd-mail-app
+              rootFolderOrFile: $(Agent.TempDirectory)/mail-services-app
               includeRootFolder: false
               archiveType: zip
-              archiveFile: $(Build.ArtifactStagingDirectory)/package/csd-mail-$(setVersion.version).zip
+              archiveFile: $(Build.ArtifactStagingDirectory)/package/mail-services-$(setVersion.version).zip
           - task: PublishPipelineArtifact@1
             displayName: Publicar artefacto
             inputs:
               targetPath: $(Build.ArtifactStagingDirectory)
-              artifact: csd-mail
+              artifact: mail-services
               publishLocation: pipeline
-            # El artefacto contiene package/csd-mail-<versión>.zip y scripts/
+            # El artefacto contiene package/mail-services-<versión>.zip y scripts/
 
   - stage: Pruebas
     displayName: Pruebas
@@ -93,7 +93,7 @@ stages:
     jobs:
       - deployment: Desplegar
         displayName: Desplegar en pruebas
-        environment: csd-mail-pruebas
+        environment: mail-services-pruebas
         pool:
           name: ${{ parameters.deployPool }}
           demands:
@@ -103,9 +103,9 @@ stages:
             deploy:
               steps:
                 - download: current
-                  artifact: csd-mail
+                  artifact: mail-services
                 - powershell: >
-                    & "$(Pipeline.Workspace)/csd-mail/scripts/deploy.ps1"
-                    -Package "$(Pipeline.Workspace)/csd-mail/package/csd-mail-$(version).zip"
-                    -Version "$(version)" -Root "D:\csd-mail" -ServiceName "csd-mail"
+                    & "$(Pipeline.Workspace)/mail-services/scripts/deploy.ps1"
+                    -Package "$(Pipeline.Workspace)/mail-services/package/mail-services-$(version).zip"
+                    -Version "$(version)" -Root "D:\mail-services" -ServiceName "mail-services"
                   displayName: Desplegar

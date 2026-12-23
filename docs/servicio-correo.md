@@ -397,7 +397,7 @@ sin CC ni BCC, con `[PRUEBA] ` en el asunto y un recuadro con el ambiente y los 
 | `Sending:BatchSize` | 20 | |
 | `Sending:PollIntervalSeconds` | 5 | espera con la cola vacía |
 | `Sending:OrphanMinutes` | 10 | un `Sending` más viejo vuelve a `Queued` (al arrancar y cada ese intervalo) |
-| `Limits:MaxAttachmentMB` | 15 | total por correo (revisar con el tamaño real de los ZIP de evidencias de CRM) |
+| `Limits:MaxAttachmentMB` | 15 | total por correo (revisar con el tamaño real de los ZIP de evidencias de CRM). Fija el tope del cuerpo del pedido (x 1.4 + 2 MB) en Kestrel y en IIS; en IIS rige además `maxAllowedContentLength` del `web.config` (30 000 000 bytes): con más de 19 MB hay que subirlo |
 | `Limits:MaxIdempotencyKeyLength` | 200 | largo máximo de `Idempotency-Key` |
 | `RateLimit:PerIpPerMinute` | 600 | límite por IP y minuto, **por instancia** (≤ 0 = sin límite); con balanceador hay que configurar `ReverseProxy`, si no todas las llamadas comparten IP |
 | `ReverseProxy:KnownProxies`, `ReverseProxy:KnownNetworks` | `[]` | IP exactas y CIDR del balanceador; con valores se habilita `ForwardedHeaders` (`X-Forwarded-For`/`Proto`, un salto) y la restricción por IP, el rate limit y los logs ven la IP real del cliente. Vacías = no se procesan. Un valor inválido corta el arranque. En `KnownNetworks` el prefijo mínimo es `/16` en IPv4 y `/48` en IPv6; una red más amplia también corta el arranque |
@@ -420,7 +420,7 @@ sin CC ni BCC, con `[PRUEBA] ` en el asunto y un recuadro con el ambiente y los 
 | `Docs:Path` | vacío | carpeta del sitio de documentación compilado; vacío = `docs-site` junto al ejecutable. Si la carpeta no existe, `/docs` responde 404 y el servicio arranca igual |
 | `Monitoring:AllowedNetworks` | `["10.0.6.0/24"]` | IP o CIDR desde donde se permite `/health/ready` y `/metrics` (el loopback siempre); el resto recibe `404`. Vacía = sin restricción solo en Development; en otro ambiente, vacía = solo loopback (con un Warning al arrancar). Con balanceador, configurar `ReverseProxy:KnownProxies`/`KnownNetworks`, porque `RemoteIpAddress` sería la del balanceador |
 | Prefijo `dpapi:` | `dpapi:<base64>` | cualquier valor de configuración con este prefijo se descifra al arrancar (DPAPI `LocalMachine`, entropía `csd-mail`); se genera con `deploy/protect-secret.ps1` en el mismo servidor. Un valor inválido corta el arranque nombrando la clave |
-| `Kestrel:Endpoints:Http` | `Url` `http://*:5080` | Solo red interna, sin TLS; ver `deploy/appsettings.Production.example.json` |
+| `Kestrel:Endpoints:Http` | `Url` `http://*:5080` | Solo como servicio de Windows ([despliegue](despliegue.md), anexo A). En IIS no se configura: el puerto lo da el enlace del sitio, y el resto de la configuración va en variables de entorno del pool. Solo red interna, sin TLS |
 | `Scalar:ApiKey` | | solo Development, en user-secrets (`dotnet user-secrets set Scalar:ApiKey "<key>" --project Mail.Api`); nunca en `appsettings*.json` |
 
 ### Alta de una API key
@@ -522,8 +522,8 @@ Servidor SMTP lento o saturado. Bajar `Sending:MaxPerMinute`; revisar `mail_send
 
 | Fecha | Deuda | Motivo | Salida |
 |---|---|---|---|
-| 2026-12-15 | Preparado para varias instancias (sin activar): límite de envío global en SQL, retención con candado SQL y `ReverseProxy` | Con un solo nodo todo se comporta igual; el balanceador es infraestructura | Activar siguiendo [despliegue](despliegue.md) §9 |
-| 2026-12-15 | `/health/ready` y `/metrics` se restringen por IP (`Monitoring:AllowedNetworks`), no por autenticación | Prometheus no manda API key y Kestrel atiende directo | Si se agrega un proxy inverso, configurar `ForwardedHeaders` |
+| 2026-12-15 | Preparado para varias instancias (sin activar): límite de envío global en SQL, retención con candado SQL y `ReverseProxy` | Con un solo nodo todo se comporta igual; el balanceador es infraestructura | Activar siguiendo [despliegue](despliegue.md) §8 |
+| 2026-12-15 | `/health/ready` y `/metrics` se restringen por IP (`Monitoring:AllowedNetworks`), no por autenticación | Prometheus no manda API key y la API atiende directo (IIS o Kestrel) | Si se agrega un proxy inverso, configurar `ForwardedHeaders` |
 | 2026-12-15 | Solo HTTP interno (puerto `5080`), sin certificado ni TLS | El servicio es interno: nunca se publica ni sale a internet | La API key y el contenido de los correos viajan sin cifrar en la red interna; si cambia el alcance, volver a HTTPS |
 | 2026-12-11 | `OpenTelemetry.Exporter.Prometheus.AspNetCore` en versión prerelease (`1.21.0-beta.1`) | No existe versión estable | Cambiar a la estable cuando salga (ADR 0005) |
 | 2026-12-14 | El contrato se publica en `/scalar` (Scalar), el estándar dice `/swagger` | .NET 10 trae OpenAPI nativo; Scalar es la interfaz elegida | Desviación menor; actualizar el estándar o aceptarla |
