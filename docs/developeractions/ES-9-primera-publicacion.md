@@ -1,7 +1,7 @@
 # Acciones del desarrollador — primera publicación de `csd-mail` en pruebas (ES-9)
 
 Lista de lo que hay que hacer **a mano** antes y durante la primera publicación en el servidor de pruebas (`WAP-LR2`).
-La API se aloja en **IIS** (sitio y pool `csd-mail`, puerto `5080`) y se configura con el **Administrador de IIS** y
+La API se aloja en **IIS** (sitio y pool `mail-services`, puerto `5080`) y se configura con el **Administrador de IIS** y
 el **Explorador de archivos**; PowerShell solo donde no hay pantalla. El detalle de cada paso, con cada campo y su
 valor, está en [despliegue](../despliegue.md). Los valores entre `<…>` son del entorno y **no** se escriben
 en el repositorio (ni secretos, ni IP, ni contraseñas).
@@ -16,19 +16,24 @@ Orden recomendado: 1 → 2 → 3 → 4 → 5 → 6. Marcar cada casilla al termi
 - [x] Confirmar que **no** se suben: `docs/.obsidian/workspace.json`, `appsettings.Production.json` ni ningún `dpapi:` real.
 - [ ] Permitir que Azure DevOps lea el repositorio: al crear el pipeline (punto 2) Azure pide autorizar la **Azure Pipelines GitHub App** o una conexión OAuth sobre la organización `DevLaRoca`. Si la organización restringe apps, pedir a un administrador de GitHub que la apruebe para el repo `Email_Services`.
 
-## 2. Azure DevOps (solo para compilar)
+## 2. Azure DevOps
 
-El pipeline se usa para **compilar, probar y armar el paquete**. La publicación en IIS es a mano (punto 5): la etapa
-*Pruebas* del pipeline publica como servicio de Windows y **no** se ejecuta.
+Cada merge a `develop` corre el pipeline: *Build* compila y prueba en `CTOSCANO-LAP`, y *Pruebas* publica en IIS desde
+el agente `WAP-LR2` con `deploy-iis.ps1`. Lo de IIS (pool, sitio, variables) se prepara a mano una vez (punto 3).
 
 - [x] **Crear el pipeline**: Pipelines → New pipeline → GitHub → `DevLaRoca/Email_Services` → *Existing Azure Pipelines YAML file* → rama `develop`, ruta `/azure-pipelines.yml`. Guardar sin ejecutar. Nombre sugerido: `mail-services`.
-- [x] **Permisos de recursos**: en la primera ejecución Azure muestra "This pipeline needs permission to access a resource". Dar **Permit** al pool `rhroulette-build`.
+- [x] **Permisos de recursos**: en la primera ejecución Azure muestra "This pipeline needs permission to access a resource". Dar **Permit** a los pools `rhroulette-build` y `modulos-datainsight` y al entorno `mail-services-pruebas`.
 - [x] **Agente de build** `CTOSCANO-LAP` (pool `rhroulette-build`):
   - [x] En línea en Agent pools.
   - [x] Corre con **tu cuenta de Windows**, no como `NETWORK SERVICE`. Si está como servicio, reconfigurarlo con `config.cmd` usando tu cuenta. Sin eso no ve LocalDB, y la etapa *Build* falla en *Verificar LocalDB*.
   - [x] Tiene el SDK de .NET 10 (`dotnet --version` en esa máquina).
   - [x] `sqllocaldb info MSSQLLocalDB` funciona con esa cuenta.
-  - [x] Tiene Node.js 22 o superior (`node --version`): la etapa *Build* arma la documentación.
+  - [x] Node.js: ya no hace falta instalarlo. El pipeline lo trae con la tarea `UseNode@1` (Node 22) antes de *Documentación*.
+- [ ] **Entorno** `mail-services-pruebas`: Pipelines → Environments → New environment (tipo *None*). Opcional: *Approvals and checks* con tu usuario, si no quieres que cada merge publique sin preguntar.
+- [ ] **Agente de despliegue** `WAP-LR2` (pool `modulos-datainsight`), despliegue §1.10:
+  - [ ] En línea en Agent pools.
+  - [ ] Su cuenta es **administrador local** del servidor: `deploy-iis.ps1` cambia la ruta del sitio y reinicia el pool.
+- [ ] Si el sitio, el pool o la carpeta no se llaman `mail-services` y `D:\mail-services`, cambiar los valores por defecto de `iisSite`, `iisAppPool` y `deployRoot` en `azure-pipelines.yml`.
 - [x] No crear variables secretas en el pipeline: los secretos viven solo en el servidor, en las variables de entorno del pool (`dpapi:`).
 
 ## 3. Servidor de pruebas (`WAP-LR2`)
@@ -37,16 +42,16 @@ Todo como administrador. Detalle de cada paso en [despliegue §1](../despliegue.
 
 - [x] Existe la unidad `D:`. Si no, usar otra ruta en todos los pasos.
 - [x] **Hosting Bundle** de ASP.NET Core 10 instalado y `iisreset`. En el Administrador de IIS → servidor → **Módulos** aparece `AspNetCoreModuleV2` (despliegue §1.1).
-- [x] **Carpetas** con el Explorador: `D:\csd-mail\releases` y `D:\csd-mail\logs` (§1.2). No hay carpeta de configuración.
+- [x] **Carpetas** con el Explorador: `D:\mail-services\releases` y `D:\mail-services\logs` (§1.2). No hay carpeta de configuración.
 - [x] **Identidad del pool** (§1.3): elegir A (gMSA, pedirla a infraestructura), B (cuenta de dominio normal) o C (identidad del pool de IIS, sin pedir nada) y anotar los tres nombres de la tabla de §1.3: identidad del pool, nombre para los permisos de carpetas y login de SQL.
-- [x] **Pool** `csd-mail` en el Administrador de IIS (§1.4):
+- [x] **Pool** `mail-services` en el Administrador de IIS (§1.4):
   - [ ] *Sin código administrado*, canalización integrada.
   - [ ] Modo de inicio `AlwaysRunning`.
   - [ ] Identidad según §1.3: A y B → *Cuenta personalizada* (gMSA por PowerShell, comando en §1.4); C → dejar `ApplicationPoolIdentity`.
   - [ ] Tiempo de inactividad `0`, cargar perfil de usuario `True`.
   - [ ] Reciclaje regular `0` y reciclaje superpuesto deshabilitado.
 - [x] **Permisos** con el Explorador → Propiedades → Seguridad (§1.5):
-  - [ ] `D:\csd-mail`: Lectura y ejecución.
+  - [ ] `D:\mail-services`: Lectura y ejecución.
   - [ ] `logs`: Modificar.
 - [x] **Firewall** (§1.7):
   - [ ] Regla de entrada TCP `5080` solo desde la red interna. Nada publicado ni saliendo a internet.
@@ -61,7 +66,7 @@ Todo como administrador. Detalle de cada paso en [despliegue §1](../despliegue.
     - [ ] `Smtp__Password` → `dpapi:…`.
     - [ ] `FileService__BaseUrl` → `http://ADFS-SERVER:5090`, o `http://localhost:5090` si File Service corre en el mismo servidor.
     - [ ] `FileService__ApiKey` → `dpapi:…`.
-    - [ ] `Logging__File__Path` → `D:\csd-mail\logs\csd-mail-.log`.
+    - [ ] `Logging__File__Path` → `D:\mail-services\logs\csd-mail-.log`.
     - [ ] `TestMode__RedirectTo` → **tu correo** mientras se prueba, para que ningún correo llegue a destinatarios reales.
     - [ ] `Monitoring__AllowedNetworks__0` → IP del Prometheus de pruebas. No crearla si Prometheus corre en este mismo servidor.
     - [ ] `Seq__ServerUrl` (y `Seq__ApiKey` → `dpapi:…` si Seq la pide).
@@ -76,31 +81,28 @@ Todo como administrador. Detalle de cada paso en [despliegue §1](../despliegue.
 
 ## 5. Primera publicación
 
-Detalle en [despliegue §2](../despliegue.md#2-publicar-una-versión).
+Detalle en [despliegue §1.9](../despliegue.md#19-sitio-web) y [§2.1](../despliegue.md#21-automático-merge-a-develop).
 
-1. [ ] Azure DevOps → **Run pipeline** → rama `develop` → en **Stages to run** dejar solo **Build**.
-2. [ ] *Build* en verde → descargar del artefacto `mail-services` el archivo `package\mail-services-<versión>.zip`.
-3. [ ] En el servidor, con el Explorador:
-   - [ ] Crear `D:\csd-mail\releases\<versión>`.
-   - [ ] Clic derecho en el `.zip` → **Extraer todo…** hacia esa carpeta.
-   - [ ] Comprobar que están `Mail.Api.exe` y `web.config`.
-4. [ ] Administrador de IIS → **Sitios → Agregar sitio web…** (despliegue §1.9):
-   - [ ] Nombre `csd-mail`, pool `csd-mail`.
-   - [ ] Ruta física `D:\csd-mail\releases\<versión>`.
-   - [ ] Enlace `http`, puerto `5080`, sin nombre de host.
-5. [ ] En el sitio → **Configuración avanzada** → **Precarga habilitada** = `True`.
+1. [x] Crear el **sitio** una vez (despliegue §1.9):
+   - [x] Carpeta vacía `D:\mail-services\releases\inicial`.
+   - [x] Administrador de IIS → **Sitios → Agregar sitio web…** → nombre `mail-services`, pool `mail-services`, ruta física `D:\mail-services\releases\inicial`, enlace `http`, puerto `5080`, sin nombre de host.
+   - [x] En el sitio → **Configuración avanzada** → **Precarga habilitada** = `True`.
+2. [ ] Merge (o push) a `develop` → el pipeline arranca solo. También sirve **Run pipeline** → rama `develop`, con las dos etapas.
+3. [ ] *Build* en verde.
+4. [ ] *Pruebas*: aprobar si el entorno lo pide. El paso *Desplegar en IIS* termina con `Version <versión> en linea`.
+5. [ ] En el Administrador de IIS, la ruta física del sitio ahora es `D:\mail-services\releases\<versión>`.
 
 ## 6. Verificación y monitoreo
 
-- [ ] En el servidor: `curl.exe -s http://localhost:5080/health/ready | jq` → `"status": "Healthy"`, versión `1.3.0-b<BuildId>`, y `database`, `smtp`, `queue` y `fileservice` en `Healthy`. Si no arranca, ver "Si no arranca" en [despliegue §4](../despliegue.md#4-verificar-después-de-publicar).
+- [ ] En el servidor: `curl.exe -s http://localhost:5080/health/ready | jq` → `"status": "Healthy"`, versión `1.3.0+<commit>`, y `database`, `smtp`, `queue` y `fileservice` en `Healthy`. Si no arranca, ver "Si no arranca" en [despliegue §4](../despliegue.md#4-verificar-después-de-publicar).
 - [ ] `Invoke-WebRequest http://<servidor>:5080/health/live` desde otro equipo de la red → `200`.
 - [ ] `/metrics` y `/health/ready` desde una IP **no** permitida → `404`.
 - [ ] `POST /v1/emails` con la API key de prueba, con y sin adjunto base64 → `202`, y el correo llega a `TestMode:RedirectTo`.
 - [ ] El envío sigue sin peticiones: espera 25 minutos sin usar la API, manda un correo y confirma que sale en menos de un minuto. Así se comprueba que el pool no se apaga (`AlwaysRunning` y tiempo de inactividad `0`).
-- [ ] Seq y `D:\csd-mail\logs` sin errores desde el arranque.
+- [ ] Seq y `D:\mail-services\logs` sin errores desde el arranque.
 - [ ] **Vuelta atrás probada** ([despliegue §3](../despliegue.md#3-volver-atrás)):
-  - [ ] Publicar una segunda versión (punto 5, pasos 1 a 3, y cambiar la ruta física del sitio).
-  - [ ] Volver a poner la ruta física de la primera.
+  - [ ] Publicar una segunda versión (otro merge a `develop`, o **Run pipeline**).
+  - [ ] Volver a poner la ruta física de la primera (la dice `D:\mail-services\releases\previous.txt`) y reciclar el pool.
   - [ ] `/health/ready` muestra la versión anterior.
 - [ ] **Prometheus de pruebas**: agregar el job de `deploy/prometheus-scrape.example.yml` (`http://<servidor>:5080/metrics`, 30 s) y confirmar que el target está `UP`.
 - [ ] **Grafana de pruebas**: importar `deploy/grafana/csd-mail-dashboard.json` con el datasource de Prometheus. Los paneles muestran datos.

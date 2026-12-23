@@ -3,11 +3,13 @@
 Procedimiento para publicar el servicio. Hoy solo se publica en **pruebas** (`WAP-LR2`); Producción queda para
 después (punto 6). Los valores entre `<…>` se reemplazan por los del entorno.
 
-**Cómo se aloja:** en **IIS**, con un sitio `csd-mail` y un pool `csd-mail` en el puerto `5080`, configurados a mano
-con el **Administrador de IIS** y el **Explorador de archivos**. PowerShell solo se usa donde no hay pantalla (cifrar
-secretos, reiniciar IIS después del Hosting Bundle y la identidad gMSA del pool). Cada versión vive en su propia
-carpeta, `D:\csd-mail\releases\<versión>`. Publicar es apuntar el sitio a la carpeta nueva, y volver atrás es apuntarlo
-a la anterior.
+**Cómo se aloja:** en **IIS**, con un sitio `mail-services` y un pool `mail-services` en el puerto `5080`.
+
+- **Una vez por servidor, a mano** (punto 1): el sitio, el pool, sus variables de entorno, permisos, base y red, con el
+  **Administrador de IIS** y el **Explorador de archivos**. PowerShell solo donde no hay pantalla (cifrar secretos,
+  reiniciar IIS después del Hosting Bundle y la identidad gMSA del pool).
+- **Cada versión, automático** (punto 2): un merge a `develop` corre el pipeline, y el agente `WAP-LR2` deja la versión
+  en `D:\mail-services\releases\<versión>` y apunta el sitio a esa carpeta. Volver atrás es apuntarlo a la anterior.
 
 > La forma anterior (servicio de Windows con `deploy.ps1`, `install-service.ps1` y `rollback.ps1`) queda en el
 > [anexo A](#anexo-a-servicio-de-windows-con-scripts). No se usan las dos a la vez en el mismo servidor: las dos
@@ -32,12 +34,12 @@ Todo como administrador del servidor.
 
 ### 1.2 Carpetas
 
-Explorador de archivos → `D:\` → **Nuevo → Carpeta** `csd-mail`. Dentro, crear dos carpetas:
+Explorador de archivos → `D:\` → **Nuevo → Carpeta** `mail-services`. Dentro, crear dos carpetas:
 
 | Carpeta | Para qué |
 |---|---|
-| `D:\csd-mail\releases` | una subcarpeta por versión (`1.3.0-b123`, …) |
-| `D:\csd-mail\logs` | logs de la API |
+| `D:\mail-services\releases` | una subcarpeta por versión (`1.3.0-b123`, …) |
+| `D:\mail-services\logs` | logs de la API |
 
 No hay carpeta de configuración: toda la configuración va en las variables de entorno del pool (punto 1.8).
 
@@ -52,7 +54,7 @@ se configura nada: solo se **decide** qué identidad usar y se anotan los nombre
 |---|---|---|---|
 | **A. gMSA** (recomendada) | Una cuenta de dominio de servicio que crea **infraestructura**, por ejemplo `DOMINIO\svc-csd-mail$`. Windows le cambia la contraseña solo | Nadie conoce ni vence su contraseña; es solo de csd-mail | Hay que pedirla y esperar a que la creen y la habiliten en `WAP-LR2` |
 | **B. Cuenta de dominio normal** | Un usuario de dominio con contraseña, por ejemplo `DOMINIO\svc-csd-mail` | Se crea rápido | Si la contraseña vence o la cambian, el pool se detiene y hay que actualizarla en IIS |
-| **C. Identidad del pool** (la que IIS trae por defecto) | IIS crea el usuario `IIS AppPool\csd-mail`. Hacia SQL Server en otra máquina sale como **la cuenta del equipo**, `DOMINIO\WAP-LR2$` | No hay que pedir nada | En SQL, el permiso queda para **todo** lo que corra en `WAP-LR2` con identidad de pool, no solo para csd-mail |
+| **C. Identidad del pool** (la que IIS trae por defecto) | IIS crea el usuario `IIS AppPool\mail-services`. Hacia SQL Server en otra máquina sale como **la cuenta del equipo**, `DOMINIO\WAP-LR2$` | No hay que pedir nada | En SQL, el permiso queda para **todo** lo que corra en `WAP-LR2` con identidad de pool, no solo para csd-mail |
 
 **Qué hacer:**
 1. Pregunta a infraestructura si te pueden dar una gMSA para csd-mail en `WAP-LR2` (opción A). Si en pruebas no
@@ -62,10 +64,10 @@ se configura nada: solo se **decide** qué identidad usar y se anotan los nombre
 | Dónde se usa | A. gMSA | B. Cuenta normal | C. Identidad del pool |
 |---|---|---|---|
 | 1.4 Identidad del pool | `DOMINIO\svc-csd-mail$` (por PowerShell, ver 1.4) | `DOMINIO\svc-csd-mail` + contraseña | dejar **ApplicationPoolIdentity** (no se cambia) |
-| 1.5 Permisos de carpetas | `DOMINIO\svc-csd-mail$` | `DOMINIO\svc-csd-mail` | `IIS AppPool\csd-mail`, escrito así. En **Ubicaciones…** elige el equipo local, no el dominio |
+| 1.5 Permisos de carpetas | `DOMINIO\svc-csd-mail$` | `DOMINIO\svc-csd-mail` | `IIS AppPool\mail-services`, escrito así. En **Ubicaciones…** elige el equipo local, no el dominio |
 | 1.6 Login de SQL Server | `DOMINIO\svc-csd-mail$` | `DOMINIO\svc-csd-mail` | `DOMINIO\WAP-LR2$` (cuenta del equipo) |
 
-> Con la opción C, si SQL Server está en el **mismo** servidor que IIS, el login es `IIS AppPool\csd-mail` en lugar de
+> Con la opción C, si SQL Server está en el **mismo** servidor que IIS, el login es `IIS AppPool\mail-services` en lugar de
 > `DOMINIO\WAP-LR2$`.
 
 ### 1.4 Pool de aplicaciones
@@ -74,12 +76,12 @@ Administrador de IIS → nombre del servidor → **Grupos de aplicaciones** → 
 
 | Campo | Valor |
 |---|---|
-| Nombre | `csd-mail` |
+| Nombre | `mail-services` |
 | Versión de .NET CLR | **Sin código administrado** |
 | Modo de canalización administrada | Integrada |
 | Iniciar el grupo de aplicaciones inmediatamente | marcado |
 
-Luego, sobre `csd-mail` → **Configuración avanzada…**:
+Luego, sobre `mail-services` → **Configuración avanzada…**:
 
 | Sección | Opción | Valor | Por qué |
 |---|---|---|---|
@@ -94,8 +96,8 @@ Luego, sobre `csd-mail` → **Configuración avanzada…**:
 administrador:
 ```powershell
 Import-Module WebAdministration
-Set-ItemProperty IIS:\AppPools\csd-mail -Name processModel -Value @{ identityType = 3; userName = 'DOMINIO\svc-csd-mail$'; password = '' }
-(Get-ItemProperty IIS:\AppPools\csd-mail -Name processModel).userName
+Set-ItemProperty IIS:\AppPools\mail-services -Name processModel -Value @{ identityType = 3; userName = 'DOMINIO\svc-csd-mail$'; password = '' }
+(Get-ItemProperty IIS:\AppPools\mail-services -Name processModel).userName
 ```
 **Esperado:** la última línea muestra `DOMINIO\svc-csd-mail$`.
 
@@ -106,8 +108,8 @@ cuenta del pool → **Comprobar nombres** → **Aceptar**, y marcar:
 
 | Carpeta | Permiso para la cuenta del pool |
 |---|---|
-| `D:\csd-mail` | **Lectura y ejecución** (se hereda a `releases`) |
-| `D:\csd-mail\logs` | **Modificar** |
+| `D:\mail-services` | **Lectura y ejecución** (se hereda a `releases`) |
+| `D:\mail-services\logs` | **Modificar** |
 
 Con la opción C de 1.3, el nombre a agregar es `IIS AppPool\<nombre del pool>`. En **Ubicaciones…** hay que elegir el
 equipo, no el dominio.
@@ -131,7 +133,7 @@ En SSMS, conectado al SQL Server del entorno, con el **nombre de login** que ano
    Es lo mismo que hace `database/mail/003_usuario_servicio.sql`, pero con el nombre ya puesto. La API no ve ni toca
    las tablas `dbo` de `DataInsight`.
 3. Correr los scripts de `database/mail/` que falten, en orden: `001` a `004` la primera vez; `005`, `006` y `007`
-   según la versión (ver punto 2.3). Todos se pueden correr más de una vez.
+   según la versión (ver punto 2.1, "Antes del merge"). Todos se pueden correr más de una vez.
 
 **Verificar:**
 ```sql
@@ -191,7 +193,7 @@ Remove-Variable secreto, texto
 1. Administrador de IIS → nombre del **servidor** (arriba en el árbol, no el sitio) → **Editor de configuración**
    (*Configuration Editor*, en la sección *Administración*).
 2. **Sección:** `system.applicationHost/applicationPools` → clic en la fila **(Colección)** → botón **`…`** a la derecha.
-3. En la lista, seleccionar el pool `csd-mail`. Abajo, en sus propiedades, clic en **environmentVariables** → botón
+3. En la lista, seleccionar el pool `mail-services`. Abajo, en sus propiedades, clic en **environmentVariables** → botón
    **`…`**.
 4. **Agregar** una fila por variable (`name` y `value`):
 
@@ -206,14 +208,14 @@ Remove-Variable secreto, texto
    | `Smtp__FromName` | `<nombre del remitente>` | |
    | `FileService__BaseUrl` | `http://<host de File Service>:5090` | `http://localhost:5090` si File Service corre en este servidor |
    | `FileService__ApiKey` | `dpapi:…` | **secreto**: key de `mail-service` con `files:read`, `files:write` y `files:check-access` (FS-42 paso 7) |
-   | `Logging__File__Path` | `D:\csd-mail\logs\csd-mail-.log` | la API agrega la fecha al nombre |
+   | `Logging__File__Path` | `D:\mail-services\logs\csd-mail-.log` | la API agrega la fecha al nombre |
    | `TestMode__RedirectTo` | `<buzón de pruebas>` | **solo en pruebas**: todos los correos llegan ahí. En Producción, no crear la variable |
    | `Monitoring__AllowedNetworks__0` | `<IP de Prometheus>` | una variable por IP (`__1`, `__2`…). Sin variables, solo el propio servidor ve `/health/ready` y `/metrics` |
    | `Seq__ServerUrl` | `<url de Seq>` | |
    | `Seq__ApiKey` | `dpapi:…` | **secreto**, solo si Seq pide key |
 
 5. Cerrar las ventanas y, en el panel derecho del Editor de configuración, **Aplicar**.
-6. **Grupos de aplicaciones** → `csd-mail` → **Reciclar…**, para que el proceso tome las variables. Cada vez que se
+6. **Grupos de aplicaciones** → `mail-services` → **Reciclar…**, para que el proceso tome las variables. Cada vez que se
    cambie una variable hay que reciclar.
 
 **No va:** la sección `Kestrel`. En IIS el puerto lo pone el enlace del sitio (punto 1.9).
@@ -221,7 +223,7 @@ Remove-Variable secreto, texto
 **Verificar los nombres** (PowerShell como administrador; muestra solo los nombres, no los valores):
 ```powershell
 Import-Module WebAdministration
-(Get-ItemProperty IIS:\AppPools\csd-mail -Name environmentVariables).Collection | ForEach-Object name
+(Get-ItemProperty IIS:\AppPools\mail-services -Name environmentVariables).Collection | ForEach-Object name
 ```
 **Esperado:** las variables de la tabla, escritas igual. Un nombre mal escrito (por ejemplo `Smtp_Password` con un
 solo guion bajo) la API lo ignora sin avisar. Después de publicar (punto 4), `/health/ready` debe mostrar `smtp` y
@@ -232,97 +234,106 @@ dice cuál (por ejemplo `FileService:ApiKey es obligatoria en Production`).
 > Administradores y SYSTEM. Los secretos van cifrados (`dpapi:`): ni un administrador que abra ese archivo los ve en
 > claro. IIS guarda copias de ese archivo en `C:\inetpub\history`, así que un cambio mal hecho se puede recuperar.
 
-### 1.9 Sitio web (después de tener la primera versión en `releases`, punto 2.2)
+### 1.9 Sitio web
 
-Administrador de IIS → **Sitios** → **Agregar sitio web…**:
+Se crea una vez, apuntando a una carpeta vacía. El pipeline lo apunta después a cada versión (punto 2).
 
-| Campo | Valor |
-|---|---|
-| Nombre del sitio | `csd-mail` |
-| Grupo de aplicaciones | **Seleccionar…** → `csd-mail` |
-| Ruta de acceso física | `D:\csd-mail\releases\<primera versión>` |
-| Enlace | Tipo `http`, Dirección IP *Todas las no asignadas*, Puerto `5080`, Nombre de host vacío |
-| Iniciar sitio web inmediatamente | marcado |
+1. Explorador de archivos → crear `D:\mail-services\releases\inicial` (vacía).
+2. Administrador de IIS → **Sitios** → **Agregar sitio web…**:
 
-Luego, sobre el sitio `csd-mail` → **Administrar sitio web → Configuración avanzada…** → **Precarga habilitada** =
-`True`. Junto con `AlwaysRunning` del pool, la API arranca con IIS sin esperar la primera petición.
+   | Campo | Valor |
+   |---|---|
+   | Nombre del sitio | `mail-services` |
+   | Grupo de aplicaciones | **Seleccionar…** → `mail-services` |
+   | Ruta de acceso física | `D:\mail-services\releases\inicial` |
+   | Enlace | Tipo `http`, Dirección IP *Todas las no asignadas*, Puerto `5080`, Nombre de host vacío |
+   | Iniciar sitio web inmediatamente | marcado |
+
+3. Sobre el sitio `mail-services` → **Administrar sitio web → Configuración avanzada…** → **Precarga habilitada** =
+   `True`. Junto con `AlwaysRunning` del pool, la API arranca con IIS sin esperar la primera petición.
+
+Hasta la primera publicación, el sitio responde `403` o `404`: es normal, la carpeta está vacía.
 
 > El ambiente es **Production** por defecto en IIS: no hace falta definir `ASPNETCORE_ENVIRONMENT`.
 
+### 1.10 Agente de despliegue (`WAP-LR2`)
+
+El que publica es el agente de Azure DevOps instalado en el servidor (pool `modulos-datainsight`, agente `WAP-LR2`):
+
+- Su cuenta debe ser **administrador local**: el script cambia la ruta del sitio y reinicia el pool.
+- No necesita permisos en SQL ni conoce secretos. La configuración ya está en el pool (punto 1.8) y el script no la
+  toca.
+- En Azure DevOps: **Pipelines → Environments → New environment** `mail-services-pruebas` (tipo *None*). Ahí se
+  pueden poner aprobaciones (*Approvals and checks*) si no quieres que cada merge publique sin preguntar.
+
+Los nombres del sitio, del pool y de la carpeta son parámetros del pipeline (`iisSite`, `iisAppPool`, `deployRoot`,
+por defecto `mail-services` y `D:\mail-services`). Si en el servidor usas otros, cambia los valores por defecto en
+`azure-pipelines.yml`.
+
 ## 2. Publicar una versión
 
-### 2.1 Conseguir el paquete
+### 2.1 Automático: merge a `develop`
 
-**Opción A: pipeline (solo la compilación).**
-1. Azure DevOps → Pipelines → `azure-pipelines.yml` → **Run pipeline** → elegir la **rama**.
-2. En **Stages to run**, dejar marcada solo **Build** y desmarcar **Pruebas**. Esa etapa publica como servicio de
-   Windows (anexo A) y no sirve para IIS.
-3. El agente de build (`CTOSCANO-LAP`, pool `rhroulette-build`) debe correr con la cuenta del desarrollador (no como
-   `NETWORK SERVICE`) para ver LocalDB, que usan las pruebas. Sin LocalDB, *Build* falla antes de las pruebas.
-4. Cuando *Build* termine en verde: abrir la ejecución → **artefacto `mail-services`** → descargar
-   `package\mail-services-<versión>.zip`. La versión es `<VersionPrefix>-b<BuildId>`, por ejemplo `1.3.0-b123`.
+Cada merge (push) a `develop` corre el pipeline completo:
 
-**Opción B: en el equipo de desarrollo** (la documentación requiere Node.js 22 o superior):
-```powershell
-dotnet publish Mail.Api/Mail.Api.csproj -c Release -r win-x64 --self-contained true -o publish\app
-cd docs-site; npm ci; npm run build; cd ..
-Copy-Item -Recurse docs-site\dist publish\app\docs-site
-Compress-Archive -Path publish\app\* -DestinationPath mail-services-<versión>.zip
-```
+1. **Build** (agente `CTOSCANO-LAP`): compila, corre las pruebas, arma la documentación y deja el artefacto
+   `mail-services` con `package\mail-services-<versión>.zip` y `scripts\`. La versión es
+   `<VersionPrefix>-b<BuildId>`, por ejemplo `1.3.0-b123`.
+2. **Pruebas** (agente `WAP-LR2`): descarga el artefacto y corre `deploy\deploy-iis.ps1`, que:
+   1. descomprime el `.zip` en `D:\mail-services\releases\<versión>` y comprueba que trae `web.config`;
+   2. anota la carpeta actual del sitio en `releases\previous.txt`;
+   3. apunta el sitio `mail-services` a la carpeta nueva y reinicia el pool;
+   4. espera hasta 90 s a que `/health/live` responda `200`. **Si no responde, vuelve solo a la versión anterior** y
+      la etapa queda en rojo;
+   5. borra las versiones viejas: conserva las últimas 5, y nunca la actual ni la anterior.
 
-### 2.2 Copiar la versión al servidor
+Al cambiar de versión, las peticiones de ese momento pueden recibir un `503` breve. Los correos de la cola no se
+pierden: siguen en SQL y el worker nuevo los toma.
 
-1. Copiar el `.zip` al servidor (por ejemplo, a `D:\csd-mail\releases`).
-2. Explorador de archivos → **Nueva carpeta** `D:\csd-mail\releases\<versión>`.
-3. Clic derecho en el `.zip` → **Extraer todo…** → destino `D:\csd-mail\releases\<versión>` → **Extraer**.
-4. Comprobar que en esa carpeta están `Mail.Api.exe` y **`web.config`**. El `web.config` lo genera la publicación, y
-   sin él IIS no sabe arrancar la API.
-5. Borrar el `.zip`.
+**Antes del merge**, si la versión lo pide:
 
-No se copia configuración: está en el pool (punto 1.8).
-
-### 2.3 Antes de cambiar de versión: base de datos
-
-Si la versión nueva trae script de base, correrlo **antes** del punto 2.5:
-
-| Versión | Script | Qué hace |
+| Versión | Qué hacer antes | Detalle |
 |---|---|---|
-| 1.2.0 | `database/mail/006_adjuntos_file_service.sql` | adjuntos por `fileId` |
-| 1.3.0 | `database/mail/007_adjuntos_solo_file_service.sql` | cancela los correos pendientes con adjunto en disco y borra esas filas |
+| 1.2.0 | correr `database/mail/006_adjuntos_file_service.sql` | adjuntos por `fileId` |
+| 1.3.0 | correr `database/mail/007_adjuntos_solo_file_service.sql` | cancela los correos pendientes con adjunto en disco y borra esas filas |
+| 1.3.0 | en las variables del pool (punto 1.8), borrar `Attachments__Path` y `Retention__OrphanMinAgeHours` si existen, y reciclar | ya no se usan |
 
-Los dos se pueden correr más de una vez.
+Los scripts se pueden correr más de una vez.
 
-### 2.4 Cambios de configuración de la versión
+**Otra rama:** Azure DevOps → Pipelines → el pipeline → **Run pipeline** → elegir la rama → **Run**. Publica en pruebas
+igual que un merge.
 
-Se cambian en las variables del pool (punto 1.8, paso 2), antes de cambiar de versión, y después se recicla.
+**Solo compilar, sin publicar:** **Run pipeline** → en **Stages to run** dejar solo **Build**.
 
-- **1.3.0:** borrar `Attachments__Path` y `Retention__OrphanMinAgeHours` si existen.
+### 2.2 A mano (si el pipeline no está disponible)
 
-### 2.5 Cambiar de versión
-
-1. Anotar la versión actual, para volver atrás: Administrador de IIS → **Sitios → `csd-mail` → Configuración
-   básica…** → la **Ruta de acceso física** dice la versión actual.
-2. En esa misma ventana, cambiar la ruta a `D:\csd-mail\releases\<versión nueva>` → **Aceptar**.
-3. IIS recicla el pool y arranca la versión nueva en unos segundos. Las peticiones de ese momento pueden recibir un
-   `503` breve. Los correos de la cola no se pierden: siguen en SQL y el worker nuevo los toma.
-
-La primera vez no hay versión anterior: se crea el sitio (punto 1.9) apuntando a la primera versión.
-
-### 2.6 Limpiar versiones viejas
-
-Conservar las últimas 5 carpetas de `releases`. Las demás se borran con el Explorador de archivos, nunca la actual ni
-la anterior.
+1. Conseguir el `.zip`: el artefacto de una ejecución de *Build*, o en el equipo de desarrollo (requiere Node.js 22 o
+   superior):
+   ```powershell
+   dotnet publish Mail.Api/Mail.Api.csproj -c Release -r win-x64 --self-contained true -o publish\app
+   cd docs-site; npm ci; npm run build; cd ..
+   Copy-Item -Recurse docs-site\dist publish\app\docs-site
+   Compress-Archive -Path publish\app\* -DestinationPath mail-services-<versión>.zip
+   ```
+2. En el servidor, Explorador de archivos: crear `D:\mail-services\releases\<versión>`. Clic derecho en el `.zip` →
+   **Extraer todo…** hacia esa carpeta. Comprobar que están `Mail.Api.exe` y `web.config`.
+3. Administrador de IIS → **Sitios → `mail-services` → Configuración básica…**. Anotar la **Ruta de acceso física**
+   actual, para volver atrás, y cambiarla a `D:\mail-services\releases\<versión>` → **Aceptar**.
+4. **Grupos de aplicaciones** → `mail-services` → **Reciclar…**.
 
 ## 3. Volver atrás
 
-Administrador de IIS → **Sitios → `csd-mail` → Configuración básica…** → **Ruta de acceso física** = la carpeta de la
-versión anterior (la anotada en 2.5) → **Aceptar**.
+Administrador de IIS → **Sitios → `mail-services` → Configuración básica…** → **Ruta de acceso física** = la carpeta
+de la versión anterior → **Aceptar** → **Grupos de aplicaciones** → `mail-services` → **Reciclar…**.
 
-- **Cuándo:** la API no arranca (punto 4, "Si no arranca"), o después de publicar `/health/ready` o los correos fallan
-  y no se resuelve rápido.
-- **Cuidado con la base:** si la versión nueva corrió un script (punto 2.3), la anterior puede necesitar que se
-  revierta. Volver de 1.3.0 a 1.2.0 requiere el `Down()` de la migración `FileServiceOnlyAttachments`, que no recupera
-  las filas borradas, y volver a crear la variable `Attachments__Path` en el pool.
+- **Cuál es la anterior:** la que dice `D:\mail-services\releases\previous.txt` (la escribe cada publicación).
+- **Cuándo:** si la versión nueva no arranca, el pipeline ya volvió solo. Esto es para cuando arrancó pero
+  `/health/ready` o los correos fallan y no se resuelve rápido.
+- **El próximo merge vuelve a publicar:** si el problema está en `develop`, corregirlo o revertir el commit antes del
+  siguiente merge.
+- **Cuidado con la base:** si la versión nueva corrió un script, la anterior puede necesitar que se revierta. Volver de
+  1.3.0 a 1.2.0 requiere el `Down()` de la migración `FileServiceOnlyAttachments`, que no recupera las filas borradas,
+  y volver a crear la variable `Attachments__Path` en el pool.
 
 ## 4. Verificar después de publicar
 
@@ -341,16 +352,16 @@ Después:
 1. Desde una IP **no** incluida en `Monitoring:AllowedNetworks`, `/health/ready` debe dar `404`.
 2. `/metrics` desde Prometheus (o el servidor): aparecen `mail_enqueued_total`, `mail_queue_pending`, etc.
 3. Enviar un correo de prueba (`POST /v1/emails`), con y sin adjunto, y confirmar que llega a `TestMode:RedirectTo`.
-4. Revisar Seq y `D:\csd-mail\logs`: sin errores desde el arranque.
+4. Revisar Seq y `D:\mail-services\logs`: sin errores desde el arranque.
 5. Abrir `http://<servidor>:5080/docs/`: debe mostrar la documentación técnica.
 
 **Si no arranca** (el navegador muestra `HTTP Error 500.30`, `500.31`, `502.5` o `503`):
 1. **Visor de eventos → Registros de Windows → Aplicación** → eventos de origen `IIS AspNetCore Module V2`. Ahí está
    el error de arranque, por ejemplo una configuración que falta o la base inaccesible.
-2. Si no alcanza: en `D:\csd-mail\releases\<versión>\web.config`, con el Bloc de notas, cambiar
-   `stdoutLogEnabled="false"` por `"true"` y `stdoutLogFile` por `"D:\csd-mail\logs\stdout"`. Guardar, abrir la URL de
-   nuevo y leer el archivo `stdout_*.log` en `D:\csd-mail\logs`. **Volver a `false` al terminar**: ese log no rota.
-3. `503` sin nada en el visor: el pool está detenido. Administrador de IIS → **Grupos de aplicaciones** → `csd-mail`
+2. Si no alcanza: en `D:\mail-services\releases\<versión>\web.config`, con el Bloc de notas, cambiar
+   `stdoutLogEnabled="false"` por `"true"` y `stdoutLogFile` por `"D:\mail-services\logs\stdout"`. Guardar, abrir la URL de
+   nuevo y leer el archivo `stdout_*.log` en `D:\mail-services\logs`. **Volver a `false` al terminar**: ese log no rota.
+3. `503` sin nada en el visor: el pool está detenido. Administrador de IIS → **Grupos de aplicaciones** → `mail-services`
    → **Iniciar**. Si se vuelve a detener, la identidad o su contraseña son incorrectas (punto 1.4).
 
 ## 5. Monitoreo
@@ -369,7 +380,7 @@ Servidor `WAP-LR1` (mismo pool `modulos-datainsight`). Para habilitarla:
 2. Agregar al pipeline una etapa `Produccion` con `dependsOn: Pruebas`, un job `deployment` con `environment: mail-services-produccion` (con aprobación en Azure DevOps) y `pool` con `demands: Agent.Name -equals WAP-LR1`, igual que la etapa `Pruebas`.
 3. Crear la instancia de Grafana y Prometheus de Producción (hoy no existe; issue ES-16).
 
-Infraestructura como código, blue-green y vueltas atrás automáticas quedan para ES-17. La etapa de despliegue del pipeline publica como servicio de Windows (anexo A); para IIS se publica a mano (punto 2).
+Infraestructura como código, blue-green y vueltas atrás automáticas quedan para ES-17. La etapa de despliegue publica en IIS con `deploy\\deploy-iis.ps1` (punto 2.1); Producción tendría el mismo sitio y pool preparados a mano (punto 1).
 
 ## 7. Primera publicación
 
@@ -395,8 +406,8 @@ El código ya soporta 2 o más nodos detrás de un balanceador interno; con un s
 ## Anexo A: servicio de Windows con scripts
 
 Forma anterior: la API corre como **servicio de Windows** con Kestrel en el puerto `5080` (sección `"Kestrel"` de la
-configuración), y se publica con los scripts de `deploy/`. Se conserva como alternativa y es lo que hace la etapa
-*Pruebas* del pipeline. No usarla en un servidor que ya tiene el sitio de IIS: las dos ocupan el puerto `5080`.
+configuración), y se publica con los scripts de `deploy/`. Se conserva como alternativa manual: el pipeline
+ya no la usa (publica en IIS con `deploy-iis.ps1`). No usarla en un servidor que ya tiene el sitio de IIS: las dos ocupan el puerto `5080`.
 
 ### A.1 Preparar el servidor
 
@@ -433,9 +444,8 @@ Como el servicio se instala apuntando a `current`, la primera vez se hace así: 
 
 ### A.2 Publicar por pipeline
 
-1. En Azure DevOps, ejecutar `azure-pipelines.yml` a mano (`Run pipeline`) eligiendo la **rama**. Los parámetros por defecto son los agentes de build y de pruebas.
-2. Etapa **Build**: debe terminar en verde (compilación, LocalDB, pruebas, publicación, documentación; el agente de build necesita Node.js 22 o superior) y dejar el artefacto `mail-services` (`package\mail-services-<versión>.zip` y `scripts\`). La versión es `<VersionPrefix>-b<BuildId>`, por ejemplo `1.0.0-b123`.
-3. Etapa **Pruebas**: aprobar si el entorno lo pide. El paso *Desplegar* corre `deploy.ps1` y termina cuando `/health/live` responde. Si falla, la salida indica el motivo; el pipeline **no** vuelve atrás solo (A.4).
+Ya no aplica: la etapa *Pruebas* publica en IIS (punto 2.1). Para este modelo, usar el `.zip` del artefacto de *Build*
+y publicarlo a mano con `deploy.ps1` (A.3).
 
 ### A.3 Publicar a mano
 

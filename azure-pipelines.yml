@@ -1,4 +1,8 @@
-trigger: none
+# Cada merge (push) a develop compila y publica en pruebas. main y las demás ramas solo a mano.
+trigger:
+  branches:
+    include:
+      - develop
 pr: none
 
 parameters:
@@ -14,6 +18,16 @@ parameters:
   - name: deployAgent
     type: string
     default: WAP-LR2
+  # Sitio y pool de IIS creados a mano una vez en el servidor (docs/despliegue.md, punto 1)
+  - name: deployRoot
+    type: string
+    default: D:\mail-services
+  - name: iisSite
+    type: string
+    default: mail-services
+  - name: iisAppPool
+    type: string
+    default: mail-services
 
 stages:
   - stage: Build
@@ -53,6 +67,10 @@ stages:
             displayName: Pruebas
           - powershell: dotnet publish Mail.Api/Mail.Api.csproj -c Release -r win-x64 --self-contained true -o $(Agent.TempDirectory)/mail-services-app
             displayName: Publicar
+          - task: UseNode@1
+            displayName: Node.js 22
+            inputs:
+              version: 22.x
           - powershell: |
               npm ci
               if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -105,7 +123,8 @@ stages:
                 - download: current
                   artifact: mail-services
                 - powershell: >
-                    & "$(Pipeline.Workspace)/mail-services/scripts/deploy.ps1"
+                    & "$(Pipeline.Workspace)/mail-services/scripts/deploy-iis.ps1"
                     -Package "$(Pipeline.Workspace)/mail-services/package/mail-services-$(version).zip"
-                    -Version "$(version)" -Root "D:\mail-services" -ServiceName "mail-services"
-                  displayName: Desplegar
+                    -Version "$(version)" -Root "${{ parameters.deployRoot }}"
+                    -SiteName "${{ parameters.iisSite }}" -AppPoolName "${{ parameters.iisAppPool }}"
+                  displayName: Desplegar en IIS
